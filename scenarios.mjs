@@ -73,11 +73,11 @@ export function random(seed) {
 
 export function coverage(selected, full, slice = null) {
   if (slice === null) return combinations(selected, full);
-  if (full || !Number.isInteger(slice) || slice < 0 || slice > 7) {
-    throw Error('SLICE must be 0–7 and cannot be combined with FULL=1');
+  if (!Number.isInteger(slice) || slice < 0 || slice > 7) {
+    throw Error('SLICE must be 0–7');
   }
   return combinations(['beta'], true)
-    .filter((_, index) => Math.floor(index / 12) % 8 === slice)
+    .filter((_, index) => (full ? index : Math.floor(index / 12)) % 8 === slice)
     .flatMap(row => selected.map(target => ({
       ...row, target, id: target + row.id.slice('beta'.length),
     })));

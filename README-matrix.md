@@ -1,11 +1,11 @@
 # 線上猫治村訪客測試矩陣
 
-推到 `main` 時，GitHub Actions 預設跑 beta 的 20 組小矩陣。完整矩陣只在 GitHub 執行，分 4 片，每片再切 8 批，同時最多 4 台。CircleCI 每個 pipeline 只跑每站 96 組，由 8 台平均分工。兩邊都由第 0 台加跑每站 5 分鐘的猴子測試。用相同 commit 與參數重跑，可重現測試組合、三個地點的抽樣方式與 monkey 的隨機數序列。網站依狀態改變時，實際可按的按鈕也會不同。
+推到 `main` 時，GitHub Actions 預設跑 beta 的 20 組小矩陣。完整矩陣只在 GitHub 執行，分 4 片，每片再切 8 批，同時最多 4 台。CircleCI 的完整模式每個 pipeline 只跑每站 96 組，由 8 台平均分工。預設小測跑每站 20 組。兩邊都由第 0 台加跑每站 5 分鐘的猴子測試。用相同 commit 與參數重跑，可重現測試組合、三個地點的抽樣方式與 monkey 的隨機數序列。網站依狀態改變時，實際可按的按鈕也會不同。
 
 | 參數 | 預設 | 選項 |
 | --- | --- | --- |
 | `FULL` | GitHub `0`，每站 20 組 | GitHub `1`，每站 768 組，先跑指定案例重驗 |
-| `SLICE` | CircleCI 自動輪替 | CircleCI `0`–`7`，手動指定八批之一，每站 96 組 |
+| `SLICE` | CircleCI `-1`，不切片，只能用於小測 | CircleCI 完整模式必填 `0`–`7`，每站 96 組 |
 | `TARGET` | `beta` | `both`，beta 與 prod，各自覆蓋完整的語言、尺寸、日期及天氣 |
 | `MONKEY_SEED` | `village-monkey-v1` | 直接執行 `monkey.mjs` 時可指定其他種子 |
 
@@ -21,10 +21,14 @@ gh workflow run cloud-test.yml --repo sstklen/nekotoji-cloud-tests --ref main \
   -f full=true -f target=both
 ```
 
-CircleCI 的 Run Pipeline 面板選 `main`，指定 `target=beta` 或 `both`。留 `slice=-1` 時，依 pipeline 編號自動輪替第 0 至 7 批。八批互不重疊，合起來涵蓋每站 768 組。若有編號的 pipeline 被取消或只執行 GitHub，用指定 `slice` 補跑該批。CircleCI 只接受每輪一批，`~/bin/cloudtest` 應將 `FULL=1` 的請求送往 GitHub，並將 CircleCI 的 `SLICE` 轉成 `slice` 整數：
+CircleCI 的 Run Pipeline 面板選 `main`。小測用 `full=false`、`slice=-1`。跑完整矩陣其中一批時傳 `full=true` 及整數 `slice=0`–`7`。每一站從完整清單的索引 0 起算，只有 `index % 8 == slice` 的組合會執行。八批互不重疊，合起來涵蓋每站 768 組。若 `full=true` 卻沒有有效切片，會在安裝套件和啟動瀏覽器前失敗。
+
+```sh
+FULL=1 SLICE=0 TARGET=beta ~/bin/cloudtest --circleci
+```
 
 ```json
-{"branch":"main","parameters":{"slice":3,"target":"beta"}}
+{"branch":"main","parameters":{"full":true,"slice":0,"target":"beta"}}
 ```
 
 本機只驗兩組，使用 Node.js 22：

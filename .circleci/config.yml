@@ -1,5 +1,8 @@
 version: 2.1
 parameters:
+  full:
+    type: boolean
+    default: false
   slice:
     type: integer
     default: -1
@@ -15,18 +18,26 @@ jobs:
     parallelism: 8
     environment:
       SLICE: "<< pipeline.parameters.slice >>"
-      NEKOTOJI_PIPELINE_NUMBER: "<< pipeline.number >>"
+      FULL_INPUT: "<< pipeline.parameters.full >>"
       TARGET: "<< pipeline.parameters.target >>"
     steps:
+      - run:
+          name: Validate full and slice before starting Chromium
+          command: |
+            case "$FULL_INPUT/$SLICE" in
+              true/[0-7]|false/-1) ;;
+              *)
+                printf '%s\n' 'CircleCI full=true requires slice=0–7. For a small run use full=false, slice=-1.' >&2
+                exit 2
+                ;;
+            esac
       - checkout
       - run: npm ci --ignore-scripts
       - run:
-          name: Run rotating guest slice and monkey
+          name: Run guest smoke or one full-matrix slice
           no_output_timeout: 15m
           command: |
-            if [ "$SLICE" = "-1" ]; then
-              export SLICE=$(( (NEKOTOJI_PIPELINE_NUMBER - 1) % 8 ))
-            fi
+            if [ "$FULL_INPUT" = "true" ]; then export FULL=1; fi
             export OUT_DIR="cloud-out/shard-$CIRCLE_NODE_INDEX"
             node matrix.mjs
             if [ "$CIRCLE_NODE_INDEX" = "0" ]; then node monkey.mjs; fi
@@ -51,5 +62,4 @@ workflows:
     jobs:
       - matrix
       - report:
-          requires:
-            - matrix: [success, failed, canceled]
+          requires: [matrix]

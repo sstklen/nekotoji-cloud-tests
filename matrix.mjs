@@ -4,13 +4,15 @@ import { combinations, coverage, random, shard, targets, weather } from './scena
 const split = shard();
 const selected = targets();
 const full = process.env.FULL === '1';
-const slice = process.env.SLICE === undefined ? null : Number(process.env.SLICE);
+const slice = [undefined, '-1'].includes(process.env.SLICE) ? null : Number(process.env.SLICE);
 const exactCase = process.env.REPLAY_CASE;
 const replayDestination = process.env.REPLAY_DESTINATION;
 if (replayDestination && (!exactCase || replayDestination !== 'bbq')) throw Error('Invalid replay destination');
 const arrivalTimeout = Number(process.env.WALK_TIMEOUT_MS ?? 120000);
 if (![120000, 240000].includes(arrivalTimeout)) throw Error('Unsupported walk timeout');
-if (process.env.CIRCLECI && (full || slice === null || exactCase)) throw Error('CircleCI only supports a rotating slice');
+if (process.env.CIRCLECI && (exactCase || full !== (slice !== null))) {
+  throw Error('CircleCI FULL=1 requires SLICE=0–7; a small run has no slice');
+}
 const scenarios = exactCase
   ? combinations(selected, true).filter(row => row.id === exactCase)
   : coverage(selected, full, slice);
