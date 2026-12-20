@@ -25,6 +25,7 @@ for (let i = 0; i < 5; i++) {
 }
 await browser.close();
 const med = k => { const v = rows.filter(r => r.k === k && r.ready).map(r => r.ready).sort((a, b) => a - b); return v[Math.floor(v.length / 2)] ?? null; };
-const summary = { prod: med('prod'), beta: med('beta'), runner: process.env.RUNNER_OS };
-fs.writeFileSync('cloud-out/rows.json', JSON.stringify({ rows, summary }, null, 1));
+const summary = { prod: med('prod'), beta: med('beta'), runner: process.env.CIRCLECI?'CircleCI':(process.env.RUNNER_OS||'local') };
+const tag=(process.env.CIRCLE_NODE_INDEX??process.env.GITHUB_RUN_ID??'local');
+fs.writeFileSync(`cloud-out/rows-${tag}.json`, JSON.stringify({ rows, summary }, null, 1));
 console.log('SUMMARY', JSON.stringify(summary));

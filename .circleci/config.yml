@@ -1,0 +1,17 @@
+version: 2.1
+jobs:
+  coldstart:
+    docker:
+      - image: mcr.microsoft.com/playwright:v1.57.0-noble
+    resource_class: medium
+    parallelism: 4
+    steps:
+      - checkout
+      - run: npm i --no-save playwright@1.57.0
+      - run: node coldstart.mjs
+      - store_artifacts:
+          path: cloud-out
+workflows:
+  cloud-test:
+    jobs:
+      - coldstart
