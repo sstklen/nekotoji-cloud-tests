@@ -289,7 +289,7 @@ async function visitThree(page, row, legacyIds) {
               const y = box.y + box.height / 2;
               const underPointer = await control.evaluate(
                 (node, { x, y }) => node.contains(document.elementFromPoint(x, y)), { x, y }, { timeout });
-              if (underPointer) await page.mouse.click(x, y);
+              if (underPointer) await hit.click({ timeout });
               else await control.press('Enter', { timeout });
             } else {
               await control.click({ timeout });
