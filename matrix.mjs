@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { boot, collect, guest, ready, samplePixels, saveRows, screenshot, walk } from './guest.mjs';
 import { combinations, random, shard, targets, weather } from './scenarios.mjs';
 
@@ -12,6 +11,16 @@ const assigned = scenarios.filter((_, i) => i % split.total === split.index);
 if (limit) assigned.splice(limit);
 
 async function inspect(page, row, phase) {
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('#cv');
+    return canvas && Number(getComputedStyle(canvas).opacity) >= .99;
+  }, null, { timeout: 20000 });
+  // The arrival callback precedes the fade cut and the renderer updates the
+  // camera matrices on a subsequent frame. Wait for the composited image.
+  await page.waitForFunction(() => new Promise(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
+  }), null, { timeout: 20000 });
+  const image = await screenshot(page, row, '-' + phase);
   const view = await page.evaluate(() => {
     const canvas = document.querySelector('#cv');
     const w = window.__nk?.W3;
@@ -34,7 +43,6 @@ async function inspect(page, row, phase) {
       groundPoints, place: window.__nk?.place?.id,
     };
   });
-  const image = await screenshot(page, row, '-' + phase);
   const ground = samplePixels(image, view.groundPoints);
   row.views ??= [];
   row.views.push({ phase, place: view.place, actor: view.actor, ground });
@@ -83,7 +91,6 @@ async function visitThree(page, row) {
     record.id = await arrival.jsonValue();
     await arrival.dispose();
     record.arrived = true;
-    await sleep(650);
     await inspect(page, row, 'stop-' + leg);
   }
 }
@@ -96,14 +103,19 @@ try {
     const start = performance.now();
     const row = { ...scenario, readySeconds: null, visits: [] };
     const { context, page } = await guest(browser, scenario, row);
+    let step = 'prepare clock';
     try {
       await page.clock.setFixedTime(new Date(row.date));
+      step = 'wait for village gate';
       const enter = await ready(page, row);
-      await enter.click();
+      step = 'enter village';
+      await enter.click({ timeout: 45000 });
+      step = 'hold W and measure frame';
       await walk(page, 'w', 3000);
       await page.waitForFunction(() => window.NekoGame?.started && window.__nk?.W3);
       await inspect(page, row, 'after-w');
       if (!row.views[0].actor.free) row.failures.push('Holding W did not activate free walking');
+      step = 'verify village weather and locale';
       const wx = weather[row.weather];
       await page.waitForFunction(({ temp, label, flags }) => {
         const text = document.querySelector('#wx')?.textContent ?? '';
@@ -124,9 +136,10 @@ try {
         if (!toggle.checked) toggle.click();
         return toggle.checked;
       }).catch(() => false);
+      step = 'walk to three map destinations';
       await visitThree(page, row);
     } catch (error) {
-      row.failures.push(error.message.split('\n')[0]);
+      row.failures.push(step + ': ' + error.message.split('\n')[0]);
       await screenshot(page, row, '-failure').catch(() => {});
     } finally {
       await collect(page, row);
