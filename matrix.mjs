@@ -61,28 +61,49 @@ async function visitThree(page, row) {
     await map.waitFor({ state: 'visible' });
     const villageTab = map.locator('#zoneMapVillage[aria-selected="false"]');
     if (await villageTab.isVisible()) await villageTab.click();
-    const markers = map.locator('#spots .spot[role="button"]:visible circle.dot');
-    await markers.first().waitFor({ timeout: 30000 });
+    const atlas = map.locator('#tripAtlas');
+    const pins = '.atlasStage button.atlasPin[data-atlas^="place-"]';
+    const oldDots = '#spots .spot[role="button"] circle.dot';
+    await map.locator(pins + ':visible, ' + oldDots + ':visible').first().waitFor({ timeout: 30000 });
     const origin = await page.evaluate(() => {
       const place = window.__nk?.place;
       return { id: place?.id ?? null, map: place?.map?.join(',') ?? null };
     });
-    const candidates = await markers.evaluateAll(nodes => nodes.map(node => {
-      const spot = node.closest('.spot');
-      const x = Number(node.getAttribute('cx'));
-      const y = Number(node.getAttribute('cy'));
-      return { x, y, key: x + ',' + y, name: spot.getAttribute('aria-label'), here: spot.classList.contains('here') };
-    }).filter(place => !place.here));
-    const choices = candidates.filter(place => place.key !== origin.map && !visited.has(place.key));
+    const usesAtlas = await atlas.isVisible();
+    let markers = map.locator((usesAtlas ? pins : oldDots) + ':visible');
+
+    function readCandidates(elements, useAtlas) {
+      return elements.map(node => {
+        if (useAtlas) {
+          const id = node.dataset.atlas.slice(6);
+          return { id, key: id, name: node.title };
+        }
+        const spot = node.closest('.spot');
+        const x = Number(node.getAttribute('cx'));
+        const y = Number(node.getAttribute('cy'));
+        return { x, y, key: x + ',' + y, name: spot.getAttribute('aria-label'), here: spot.classList.contains('here') };
+      });
+    }
+    const remaining = places => places.filter(place =>
+      !place.here && place.id !== origin.id && place.key !== origin.map && !visited.has(place.key));
+    let choices = remaining(await markers.evaluateAll(readCandidates, usesAtlas));
+    let inAtlasList = false;
+    if (usesAtlas && !choices.length) {
+      inAtlasList = true;
+      markers = atlas.locator('.atlasSide button[data-atlas^="place-"]:visible');
+      choices = remaining(await markers.evaluateAll(readCandidates, true));
+    }
     if (!choices.length) throw Error('No unvisited destinations available for leg ' + leg);
     const choice = choices[Math.floor(randomPlace() * choices.length)];
     visited.add(choice.key);
-    const record = { destination: choice.name, id: null, arrived: false };
+    const record = { destination: choice.name, id: choice.id ?? null, arrived: false };
     row.visits.push(record);
-    const spot = map.locator(`#spots .spot:has(circle.dot[cx="${choice.x}"][cy="${choice.y}"])`);
-    const dot = spot.locator('circle.dot');
-    await dot.scrollIntoViewIfNeeded({ timeout: 30000 });
-    const box = await dot.boundingBox();
+    const spot = usesAtlas
+      ? atlas.locator(`${inAtlasList ? '.atlasSide button' : '.atlasStage button.atlasPin'}[data-atlas="place-${choice.id}"]`)
+      : map.locator(`#spots .spot:has(circle.dot[cx="${choice.x}"][cy="${choice.y}"])`);
+    const hit = usesAtlas ? spot : spot.locator('circle.dot');
+    await hit.scrollIntoViewIfNeeded({ timeout: 30000 });
+    const box = await hit.boundingBox();
     if (!box) throw Error('Map destination disappeared: ' + choice.name);
     const x = box.x + box.width / 2;
     const y = box.y + box.height / 2;
@@ -90,12 +111,12 @@ async function visitThree(page, row) {
       marker.contains(document.elementFromPoint(x, y)), { x, y });
     if (hitsSpot) await page.mouse.click(x, y);
     else await spot.press('Enter');
-    const arrival = await page.waitForFunction(current => {
+    const arrival = await page.waitForFunction(({ current, expected }) => {
       const nk = window.__nk;
       const place = nk?.place?.id;
       const trip = nk?.W3?.tr;
-      return place && place !== current && !trip ? place : null;
-    }, origin.id, { timeout: 120000 });
+      return place && place !== current && (!expected || place === expected) && !trip ? place : null;
+    }, { current: origin.id, expected: choice.id }, { timeout: 120000 });
     record.id = await arrival.jsonValue();
     await arrival.dispose();
     record.arrived = true;
