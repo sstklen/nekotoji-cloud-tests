@@ -15,7 +15,8 @@ const cases = [
 ];
 const bbq = cases.at(-1);
 const wFailure = row => row.failures.includes('Holding W did not activate free walking');
-const bbqFailure = row => row.replayDestination === 'bbq' && row.visits[0]?.id === 'bbq' &&
+const bbqFailure = row => row.replayDestination === 'bbq' && row.visits.length === 1 &&
+  row.visits[0].id === 'bbq' && !row.visits[0].arrived &&
   row.failures.some(failure => failure.includes('Map destination disappeared:'));
 const bbqUnavailable = row => row.replayDestination === 'bbq' &&
   row.failures.some(failure => failure.includes('Required map destination unavailable: bbq'));
@@ -80,7 +81,7 @@ async function report(root, output) {
 
     const tests = id === bbq
       ? [{ title: 'BBQ 地點消失', original: '上一輪 GitHub 曾在選到日歸 BBQ 區後失去該地點', matches: bbqFailure,
-          step: '按住 W 三秒後開啟出門地圖，依原本的抽樣順序走到選中的日歸 BBQ 區。',
+          step: '按住 W 三秒後開啟出門地圖，第一站指定日歸 BBQ 區。',
           expectation: '選到的日歸 BBQ 區仍可點擊，角色能走過去。' },
         { title: '地圖開啟後找不到 BBQ 地點', original: '與上一輪選取後消失的情況分開記錄', matches: bbqUnavailable,
           step: '按住 W 三秒後開啟出門地圖，找日歸 BBQ 區的地圖標記或地點連結。',
