@@ -17,6 +17,10 @@ on:
         description: GitHub run ID with the seven completed replay artifacts
         type: string
         required: false
+      matrix_only:
+        description: Skip the historical replay jobs
+        type: boolean
+        default: false
 permissions:
   actions: read
   contents: read
@@ -25,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   replay:
-    if: inputs.full && !inputs.replay_run
+    if: inputs.full && !inputs.matrix_only && !inputs.replay_run
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
@@ -47,7 +51,7 @@ jobs:
           path: replay-out/
           retention-days: 7
   diagnostics:
-    if: always() && !cancelled() && inputs.full && (inputs.replay_run || needs.replay.result == 'success')
+    if: always() && !cancelled() && inputs.full && !inputs.matrix_only && (inputs.replay_run || needs.replay.result == 'success')
     needs: replay
     runs-on: ubuntu-latest
     steps:
@@ -75,7 +79,7 @@ jobs:
           retention-days: 7
   matrix:
     needs: diagnostics
-    if: always() && !cancelled() && (!inputs.full || needs.diagnostics.result == 'success')
+    if: always() && !cancelled() && (!inputs.full || inputs.matrix_only || needs.diagnostics.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 355
     strategy:
@@ -98,7 +102,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
       - run: node matrix.mjs
-      - if: matrix.index == 0 && matrix.batch == 0 && !cancelled()
+      - if: matrix.index == 0 && matrix.batch == 0 && !inputs.matrix_only && !cancelled()
         run: node monkey.mjs
       - uses: actions/upload-artifact@v4
         if: always()
@@ -119,11 +123,11 @@ jobs:
           pattern: shard-*
           path: cloud-out
       - uses: actions/download-artifact@v4
-        if: inputs.full
+        if: inputs.full && !inputs.matrix_only
         with:
           name: diagnostic-report
           path: cloud-out/diagnostics
-      - run: node summarize.mjs cloud-out --require-complete
+      - run: node summarize.mjs cloud-out --require-complete ${{ inputs.matrix_only && '--matrix-only' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

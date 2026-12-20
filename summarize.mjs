@@ -4,6 +4,7 @@ import { combinations, coverage } from './scenarios.mjs';
 
 const root = resolve(process.argv[2] ?? 'cloud-out');
 const required = process.argv.includes('--require-complete');
+const matrixOnly = process.argv.includes('--matrix-only');
 const reportPath = join(root, 'report.html');
 const estimatePath = join(root, 'estimate.json');
 const esc = value => String(value ?? '—').replace(/[&<>"']/g, c =>
@@ -73,7 +74,7 @@ for (const [provider, group] of groups) {
       if (!matrixRows.some(row => row.target === target && row.visits?.filter(visit => visit.arrived).length === 3)) {
         issues.push(provider + ': no case completed three walks on ' + target);
       }
-      if (monkeyRows.filter(row => row.target === target && row.durationSeconds >= 300 && row.actions.length > 0).length !== 1) {
+      if (!matrixOnly && monkeyRows.filter(row => row.target === target && row.durationSeconds >= 300 && row.actions.length > 0).length !== 1) {
         issues.push(provider + ': expected one complete five-minute monkey run on ' + target);
       }
     }
@@ -114,11 +115,14 @@ function explain(failure) {
     .replace('Map destination disappeared: ', '地圖上的目的地消失了：')
     .replace(/(?:page\.waitForFunction|locator\.waitFor|locator\.click|page\.screenshot): Timeout (\d+)ms exceeded\.?/g,
       (_, millis) => '等了 ' + Number(millis) / 1000 + ' 秒仍未完成')
-    .replace('projected avatar outside viewport or W3 absent', '角色座標在畫面外，或無法取得角色資料');
+    .replace('projected avatar outside viewport or W3 absent', '角色座標在畫面外，或無法取得角色資料')
+    .replace('projected avatar outside viewport', '角色投影座標在畫面外')
+    .replace('Game VER missing from navigation document', '進站回應中找不到遊戲版本');
 }
 
 const details = row => esc(JSON.stringify({
-  '發現': row.failures.map(explain), '實際讀到的語言、時間與天氣': row.observed, '前往的地點': row.visits, '畫面抽樣': row.views,
+  '發現': row.failures.map(explain), '頁面 HTTP 狀態': row.documentStatus, '操作失敗紀錄': row.diagnostics,
+  '實際讀到的語言、時間與天氣': row.observed, '前往的地點': row.visits, '畫面抽樣': row.views,
   '模擬回覆': row.mocks, '攔截的請求': row.blocked, '程式錯誤': row.jsErrors, 'HTTP 錯誤': row.httpErrors,
   '連線錯誤': row.networkErrors, '猴子測試事件': row.incidents, '猴子測試操作': row.actions,
 }, null, 2));
@@ -166,11 +170,11 @@ ${failed.map(row => `<li><a href="#${esc(key(row))}">${esc(key(row))}</a> · ${e
 ${diagnosticSection}
 <h2>每組測試結果</h2>
 <p>${rows.length} 組測試 · ${requests.toLocaleString('en-US')} 次對外請求 · 各台執行機實測最短請求間隔 ${fmt(gap)} ms</p>
-<div class="scroller"><table><thead><tr><th>測試組合</th><th>日本時間</th><th>等到能進村（秒）</th><th>整組耗時（秒）</th><th>程式／HTTP／連線錯誤</th><th>超過半秒的工作次數</th><th>角色在畫面內</th><th>地面白色比例</th><th>對外請求數</th><th>詳細紀錄</th></tr></thead>
+<div class="scroller"><table><thead><tr><th>測試組合</th><th>頁面版本（VER）</th><th>日本時間</th><th>等到能進村（秒）</th><th>整組耗時（秒）</th><th>程式／HTTP／連線錯誤</th><th>超過半秒的工作次數</th><th>角色在畫面內</th><th>地面白色比例</th><th>對外請求數</th><th>詳細紀錄</th></tr></thead>
 <tbody>${rows.map(row => {
   const inside = row.views?.map(view => view.actor.inside ? '在' : '不在').join(' / ');
   const white = row.views?.map(view => percent(view.ground.white)).join(' / ');
-  return `<tr id="${esc(key(row))}"><td>${esc(key(row))} #${row.shard}</td><td>${esc(row.date?.slice(0,16).replace('T', ' '))}</td>
+  return `<tr id="${esc(key(row))}"><td>${esc(key(row))} #${row.shard}</td><td>${esc(row.ver)}</td><td>${esc(row.date?.slice(0,16).replace('T', ' '))}</td>
 <td>${fmt(row.readySeconds, 2)}</td><td>${fmt(row.durationSeconds, 2)}</td><td>${row.jsErrors.length} / ${row.httpErrors.length} / ${row.networkErrors.length}</td>
 <td>${fmt(row.longTasks)}</td><td>${esc(inside)}</td><td>${esc(white)}</td><td>${row.requests}</td>
 <td><details><summary>${row.failures.length ? '查看異常' : '查看紀錄'}</summary><pre>${details(row)}</pre></details></td></tr>`;

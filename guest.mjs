@@ -162,15 +162,31 @@ export async function guest(browser, scenario, row, { simulate = true } = {}) {
   }
 }
 
-export async function ready(page, row) {
+export async function ready(page, row, onDocument) {
   const start = performance.now();
-  await page.goto(sites[row.target], { waitUntil: 'commit', timeout: 90000 });
+  row.ver = null;
+  const response = await page.goto(sites[row.target], { waitUntil: 'commit', timeout: 90000 });
+  const readVersion = async () => {
+    if (!response) return;
+    row.documentStatus = response.status();
+    const html = await response.text();
+    row.ver = /^\s*const VER\s*=\s*['"]([\w.-]+)['"]/m.exec(html)?.[1] ?? null;
+    onDocument?.(html);
+  };
+  const document = readVersion().catch(error => {
+    row.documentError = error.message.split('\n')[0];
+  });
   const enter = page.locator('#enter:visible:enabled');
-  await enter.click({ trial: true, timeout: 120000 });
-  const box = await enter.boundingBox();
-  if (!box) throw Error('Enter control disappeared after becoming actionable');
-  row.readySeconds = Number(((performance.now() - start) / 1000).toFixed(3));
-  return () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  try {
+    await enter.click({ trial: true, timeout: 120000 });
+    const box = await enter.boundingBox();
+    if (!box) throw Error('Enter control disappeared after becoming actionable');
+    row.readySeconds = Number(((performance.now() - start) / 1000).toFixed(3));
+    return () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  } finally {
+    await document;
+    if (!row.ver) row.failures.push('Game VER missing from navigation document');
+  }
 }
 
 export async function walk(page, key, millis) {
