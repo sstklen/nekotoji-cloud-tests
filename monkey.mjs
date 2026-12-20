@@ -9,7 +9,7 @@ const scenarios = combinations(selected, false).slice(0, selected.length);
 const duration = 5 * 60 * 1000;
 const startedAt = new Date().toISOString();
 const rows = [];
-if (split.index === 0) {
+if (split.index === 0 && split.batch === 0) {
   const browser = await boot();
   try {
     for (const scenario of scenarios) {
@@ -58,7 +58,8 @@ if (split.index === 0) {
 
       try {
         const enter = await ready(page, row);
-        await enter.click();
+        await enter();
+        await page.waitForFunction(() => window.NekoGame?.started, null, { timeout: 30000 });
         start = performance.now();
         let lastProbe = -Infinity;
         let blank = null;

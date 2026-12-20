@@ -49,7 +49,7 @@ for (const [provider, group] of groups) {
     if (required) issues.push(provider + ': missing matrix shards');
     continue;
   }
-  const { selected, full, total } = matrix[0];
+  const { selected, full, total, batches = 1 } = matrix[0];
   const matrixRows = matrix.flatMap(batch => batch.rows);
   const monkeyRows = group.filter(batch => batch.kind === 'monkey').flatMap(batch => batch.rows);
   const expected = combinations(selected, full);
@@ -57,11 +57,16 @@ for (const [provider, group] of groups) {
     const counts = new Map();
     for (const row of matrixRows) counts.set(row.id, (counts.get(row.id) ?? 0) + 1);
     const missing = expected.filter(item => counts.get(item.id) !== 1).length;
-    const inconsistent = matrix.some(batch => batch.total !== total || batch.full !== full ||
-      JSON.stringify(batch.selected) !== JSON.stringify(selected) ||
-      batch.rows.some(row => expected.findIndex(item => item.id === row.id) % total !== batch.index));
-    if (missing || matrix.length !== total || matrixRows.length !== expected.length ||
-        new Set(matrix.map(batch => batch.index)).size !== total || inconsistent) {
+    const positions = new Map(expected.map((item, i) => [item.id, i]));
+    const inconsistent = matrix.some(batch => batch.total !== total || (batch.batches ?? 1) !== batches ||
+      batch.full !== full || JSON.stringify(batch.selected) !== JSON.stringify(selected) ||
+      batch.rows.some(row => {
+        const i = positions.get(row.id);
+        return i == null || i % total !== batch.index || Math.floor(i / total) % batches !== (batch.batch ?? 0);
+      }));
+    const distinct = new Set(matrix.map(batch => batch.index + '/' + (batch.batch ?? 0))).size;
+    if (missing || matrix.length !== total * batches || matrixRows.length !== expected.length ||
+        distinct !== total * batches || inconsistent) {
       issues.push(provider + ': incomplete, duplicate, or misassigned matrix coverage (' + matrixRows.length + '/' + expected.length + ')');
     }
     for (const target of selected) {

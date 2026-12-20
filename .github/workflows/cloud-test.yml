@@ -24,13 +24,17 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         index: [0, 1, 2, 3]
+        batch: ${{ fromJSON(inputs.full && '[0,1,2,3,4,5,6,7]' || '[0]') }}
     env:
       FULL: ${{ inputs.full && '1' || '0' }}
       TARGET: ${{ inputs.target || 'beta' }}
       SHARD_INDEX: ${{ matrix.index }}
       SHARD_TOTAL: 4
+      BATCH_INDEX: ${{ matrix.batch }}
+      BATCH_TOTAL: ${{ inputs.full && '8' || '1' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,12 +42,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
       - run: node matrix.mjs
-      - if: matrix.index == 0 && !cancelled()
+      - if: matrix.index == 0 && matrix.batch == 0 && !cancelled()
         run: node monkey.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: shard-${{ matrix.index }}
+          name: shard-${{ matrix.index }}-${{ matrix.batch }}
           path: cloud-out/
           retention-days: 7
   report:

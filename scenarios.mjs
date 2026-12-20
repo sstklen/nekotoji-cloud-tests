@@ -49,10 +49,15 @@ function rank([l, s, m, h, w]) {
 export function shard(env = process.env) {
   const total = Number(env.CIRCLE_NODE_TOTAL ?? env.SHARD_TOTAL ?? 1);
   const index = Number(env.CIRCLE_NODE_INDEX ?? env.SHARD_INDEX ?? 0);
+  const batch = Number(env.BATCH_INDEX ?? 0);
+  const batches = Number(env.BATCH_TOTAL ?? 1);
+  if (!Number.isSafeInteger(batches) || batches < 1 || !Number.isSafeInteger(batch) || batch < 0 || batch >= batches) {
+    throw Error('Invalid batch index / total');
+  }
   if (!Number.isSafeInteger(total) || total < 1 || !Number.isSafeInteger(index) || index < 0 || index >= total) {
     throw Error('Invalid shard index / total');
   }
-  return { total, index };
+  return { total, index, batch, batches };
 }
 
 export function random(seed) {

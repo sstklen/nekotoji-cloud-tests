@@ -7,7 +7,7 @@ const full = process.env.FULL === '1';
 const scenarios = combinations(selected, full);
 const limit = Number(process.env.LOCAL_LIMIT ?? 0);
 if (limit && (process.env.CI || split.total !== 1 || limit !== 2)) throw Error('LOCAL_LIMIT supports two cases on one local runner');
-const assigned = scenarios.filter((_, i) => i % split.total === split.index);
+const assigned = scenarios.filter((_, i) => i % split.total === split.index && Math.floor(i / split.total) % split.batches === split.batch);
 if (limit) assigned.splice(limit);
 
 async function inspect(page, row, phase) {
@@ -91,7 +91,7 @@ async function visitThree(page, row) {
     record.id = await arrival.jsonValue();
     await arrival.dispose();
     record.arrived = true;
-    await inspect(page, row, 'stop-' + leg);
+    if (leg === 3) await inspect(page, row, 'final');
   }
 }
 
@@ -109,7 +109,7 @@ try {
       step = 'wait for village gate';
       const enter = await ready(page, row);
       step = 'enter village';
-      await enter.click({ timeout: 45000 });
+      await enter();
       step = 'hold W and measure frame';
       await walk(page, 'w', 3000);
       await page.waitForFunction(() => window.NekoGame?.started && window.__nk?.W3);

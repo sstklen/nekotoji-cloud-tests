@@ -167,8 +167,10 @@ export async function ready(page, row) {
   await page.goto(sites[row.target], { waitUntil: 'commit', timeout: 90000 });
   const enter = page.locator('#enter:visible:enabled');
   await enter.click({ trial: true, timeout: 120000 });
+  const box = await enter.boundingBox();
+  if (!box) throw Error('Enter control disappeared after becoming actionable');
   row.readySeconds = Number(((performance.now() - start) / 1000).toFixed(3));
-  return enter;
+  return () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }
 
 export async function walk(page, key, millis) {
@@ -202,7 +204,7 @@ export async function screenshot(page, row, suffix = '') {
 
 export async function saveRows(kind, split, rows, startedAt, metadata = {}) {
   await mkdir(out, { recursive: true });
-  const file = join(out, `rows-${kind}-${provider}-${split.index}.json`);
+  const file = join(out, `rows-${kind}-${provider}-${split.index}-${split.batch}.json`);
   await writeFile(file, JSON.stringify({
     kind, provider, ...split, startedAt, finishedAt: new Date().toISOString(), ...metadata, rows,
   }, null, 2) + '\n');
