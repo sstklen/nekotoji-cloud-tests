@@ -326,6 +326,7 @@ async function visitThree(page, row, legacyIds) {
           return nk?.place?.id === expected && !nk.W3?.tr;
         }, choice.id, { timeout: arrivalTimeout });
         await arrival.dispose();
+        record.arrived = true;
       } catch (error) {
         await page.evaluate(() => window.__cloudStopTrace?.(true)).catch(() => {});
         await diagnostic(page, row, 'arrival-timeout', leg, error, {
@@ -334,16 +335,15 @@ async function visitThree(page, row, legacyIds) {
         });
         throw error;
       }
-    } catch (error) {
-      await page.evaluate(() => window.__cloudStopTrace?.(true)).catch(() => {});
-      record.trace = trace.points;
-      record.traceNavigations = trace.navigations;
-      throw error;
     } finally {
-      await page.evaluate(() => window.__cloudStopTrace?.(false)).catch(() => {});
+      const retainTrace = !record.arrived || Boolean(exactCase);
+      await page.evaluate(keep => window.__cloudStopTrace?.(keep), retainTrace).catch(() => {});
+      if (retainTrace) {
+        record.trace = trace.points;
+        record.traceNavigations = trace.navigations;
+      }
       activeTrace = null;
     }
-    record.arrived = true;
     visited.add(choice.id);
     if (leg === 3) {
       try {
