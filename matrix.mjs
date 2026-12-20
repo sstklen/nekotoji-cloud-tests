@@ -1,0 +1,143 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { boot, collect, guest, ready, samplePixels, saveRows, screenshot, walk } from './guest.mjs';
+import { combinations, random, shard, targets, weather } from './scenarios.mjs';
+
+const split = shard();
+const selected = targets();
+const full = process.env.FULL === '1';
+const scenarios = combinations(selected, full);
+const limit = Number(process.env.LOCAL_LIMIT ?? 0);
+if (limit && (process.env.CI || split.total !== 1 || limit !== 2)) throw Error('LOCAL_LIMIT supports two cases on one local runner');
+const assigned = scenarios.filter((_, i) => i % split.total === split.index);
+if (limit) assigned.splice(limit);
+
+async function inspect(page, row, phase) {
+  const view = await page.evaluate(() => {
+    const canvas = document.querySelector('#cv');
+    const w = window.__nk?.W3;
+    const head = w?.actorHead();
+    const p = head && w.proj(head, 0);
+    const inside = !!p && p.x >= 0 && p.y >= 0 && p.x < innerWidth && p.y < innerHeight;
+    const rect = canvas?.getBoundingClientRect();
+    const groundPoints = [];
+    if (rect) {
+      for (const fy of [.61, .67, .73, .79, .85]) {
+        for (const fx of [.12, .23, .34, .45, .56, .67, .78, .89]) {
+          const x = Math.floor(rect.left + fx * rect.width);
+          const y = Math.floor(rect.top + fy * rect.height);
+          if (document.elementFromPoint(x, y) === canvas) groundPoints.push([x, y]);
+        }
+      }
+    }
+    return {
+      actor: { inside, point: p, world: head?.toArray(), free: !!w?.free },
+      groundPoints, place: window.__nk?.place?.id,
+    };
+  });
+  const image = await screenshot(page, row, '-' + phase);
+  const ground = samplePixels(image, view.groundPoints);
+  row.views ??= [];
+  row.views.push({ phase, place: view.place, actor: view.actor, ground });
+  if (!view.actor.inside) row.failures.push(phase + ': projected avatar outside viewport or W3 absent');
+  if (ground.points < 5) row.failures.push(phase + ': insufficient unobstructed ground samples');
+  if (ground.white >= .95) row.failures.push(phase + ': ground sample almost entirely white');
+}
+
+async function visitThree(page, row) {
+  const randomPlace = random(row.id);
+  const go = page.locator('.bar [data-dk="go"]');
+  const map = page.locator('#p-map');
+  const visited = new Set();
+  for (let leg = 1; leg <= 3; leg++) {
+    await go.click();
+    await map.waitFor({ state: 'visible' });
+    const list = map.locator('#outingTab');
+    const hasList = await list.isVisible();
+    if (hasList) await list.click();
+    const markers = map.locator(hasList ? 'button[data-dest^="place-"]:visible' : '#spots .spot:visible circle.dot');
+    await markers.first().waitFor();
+    const current = await page.evaluate(() => window.__nk?.place?.id);
+    const candidates = await markers.evaluateAll((nodes, { current, hasList }) => nodes.map((node, index) => {
+      if (hasList) {
+        const id = node.dataset.dest.slice(6);
+        return { index, id, key: id, name: node.innerText.trim() };
+      }
+      const spot = node.closest('.spot');
+      return { index, key: node.getAttribute('cx') + ',' + node.getAttribute('cy'), name: spot.getAttribute('aria-label'),
+        here: spot.classList.contains('here') };
+    }).filter(place => place.id !== current && !place.here), { current, hasList });
+    const choices = candidates.filter(place => !visited.has(place.key));
+    if (!choices.length) throw Error('No unvisited destinations available for leg ' + leg);
+    const choice = choices[Math.floor(randomPlace() * choices.length)];
+    visited.add(choice.key);
+    const record = { destination: choice.name, id: choice.id ?? null, arrived: false };
+    row.visits.push(record);
+    if (hasList) await markers.nth(choice.index).click();
+    else await markers.nth(choice.index).locator('..').press('Enter');
+    const arrival = await page.waitForFunction(({ current, id }) => {
+      const nk = window.__nk;
+      const place = nk?.place?.id;
+      const trip = nk?.W3?.tr;
+      return place && place !== current && (!id || place === id) && !trip ? place : null;
+    }, { current, id: choice.id }, { timeout: 120000 });
+    record.id = await arrival.jsonValue();
+    await arrival.dispose();
+    record.arrived = true;
+    await sleep(650);
+    await inspect(page, row, 'stop-' + leg);
+  }
+}
+
+const startedAt = new Date().toISOString();
+const browser = await boot();
+const rows = [];
+try {
+  for (const scenario of assigned) {
+    const start = performance.now();
+    const row = { ...scenario, readySeconds: null, visits: [] };
+    const { context, page } = await guest(browser, scenario, row);
+    try {
+      await page.clock.setFixedTime(new Date(row.date));
+      const enter = await ready(page, row);
+      await enter.click();
+      await walk(page, 'w', 3000);
+      await page.waitForFunction(() => window.NekoGame?.started && window.__nk?.W3);
+      await inspect(page, row, 'after-w');
+      if (!row.views[0].actor.free) row.failures.push('Holding W did not activate free walking');
+      const wx = weather[row.weather];
+      await page.waitForFunction(({ temp, label, flags }) => {
+        const text = document.querySelector('#wx')?.textContent ?? '';
+        return text.includes(temp + '℃') && new RegExp(label, flags).test(text);
+      }, { temp: wx.temperature, label: wx.label.source, flags: wx.label.flags });
+      row.observed = await page.evaluate(() => ({
+        locale: window.NekoGame.LANG, clock: window.NekoGame.now(),
+        weather: document.querySelector('#wx')?.textContent,
+      }));
+      const actualLocale = row.observed.locale === 'zh' ? 'zh-Hant' : row.observed.locale;
+      if (actualLocale !== row.locale) row.failures.push('Unexpected game locale: ' + actualLocale);
+      if (row.observed.clock.date !== row.date.slice(0, 10) || Math.floor(row.observed.clock.h) !== row.hour) {
+        row.failures.push('Game did not use the requested JST date and hour');
+      }
+      // The game provides a QA speed toggle. Keep the first W hold and
+      // readiness at normal speed, then accelerate the three route replays.
+      row.fastRoutes = await page.locator('#setFast').evaluate(toggle => {
+        if (!toggle.checked) toggle.click();
+        return toggle.checked;
+      }).catch(() => false);
+      await visitThree(page, row);
+    } catch (error) {
+      row.failures.push(error.message.split('\n')[0]);
+      await screenshot(page, row, '-failure').catch(() => {});
+    } finally {
+      await collect(page, row);
+      await context.close();
+      row.durationSeconds = Number(((performance.now() - start) / 1000).toFixed(3));
+      rows.push(row);
+      console.log(JSON.stringify(row));
+      await saveRows('matrix', split, rows, startedAt, { selected, full });
+    }
+  }
+} finally {
+  await browser.close();
+}
+if (!rows.length) await saveRows('matrix', split, rows, startedAt, { selected, full });

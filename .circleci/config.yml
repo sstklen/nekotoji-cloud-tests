@@ -1,17 +1,52 @@
 version: 2.1
+parameters:
+  full:
+    type: boolean
+    default: false
+  target:
+    type: enum
+    enum: [beta, both]
+    default: beta
 jobs:
-  coldstart:
+  matrix:
     docker:
       - image: mcr.microsoft.com/playwright:v1.66.1-noble
     resource_class: medium
-    parallelism: 4
+    parallelism: 8
+    environment:
+      FULL_INPUT: "<< pipeline.parameters.full >>"
+      TARGET: "<< pipeline.parameters.target >>"
     steps:
       - checkout
-      - run: npm i --no-save playwright@1.66.1
-      - run: node coldstart.mjs
+      - run: npm ci --ignore-scripts
+      - run:
+          name: Run guest matrix and monkey
+          no_output_timeout: 15m
+          command: |
+            if [ "$FULL_INPUT" = "true" ]; then export FULL=1; fi
+            export OUT_DIR="cloud-out/shard-$CIRCLE_NODE_INDEX"
+            node matrix.mjs
+            if [ "$CIRCLE_NODE_INDEX" = "0" ]; then node monkey.mjs; fi
+      - store_artifacts:
+          path: cloud-out
+      - persist_to_workspace:
+          root: .
+          paths: [cloud-out]
+  report:
+    docker:
+      - image: mcr.microsoft.com/playwright:v1.66.1-noble
+    resource_class: medium
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run: node summarize.mjs cloud-out --require-complete
       - store_artifacts:
           path: cloud-out
 workflows:
   cloud-test:
     jobs:
-      - coldstart
+      - matrix
+      - report:
+          requires:
+            - matrix: [success, failed, canceled]

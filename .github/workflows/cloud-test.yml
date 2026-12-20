@@ -3,19 +3,65 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      full:
+        description: Run the full matrix
+        type: boolean
+        default: false
+      target:
+        description: Guest test sites
+        type: choice
+        options: [beta, both]
+        default: beta
+permissions:
+  contents: read
 concurrency:
   group: cloud-test
   cancel-in-progress: false
 jobs:
-  coldstart:
+  matrix:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        index: [0, 1, 2, 3]
+    env:
+      FULL: ${{ inputs.full && '1' || '0' }}
+      TARGET: ${{ inputs.target || 'beta' }}
+      SHARD_INDEX: ${{ matrix.index }}
+      SHARD_TOTAL: 4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
-      - run: node coldstart.mjs
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: node matrix.mjs
+      - if: matrix.index == 0 && !cancelled()
+        run: node monkey.mjs
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: cloud-test, path: cloud-out/, retention-days: 7 }
+        with:
+          name: shard-${{ matrix.index }}
+          path: cloud-out/
+          retention-days: 7
+  report:
+    if: always()
+    needs: matrix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: cloud-out
+      - run: node summarize.mjs cloud-out --require-complete
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cloud-test-report
+          path: cloud-out/
+          retention-days: 7
