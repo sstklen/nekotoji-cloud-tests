@@ -8,7 +8,9 @@ const full = process.env.FULL === '1';
 const slice = [undefined, '-1'].includes(process.env.SLICE) ? null : Number(process.env.SLICE);
 const exactCase = process.env.REPLAY_CASE;
 const replayDestination = process.env.REPLAY_DESTINATION;
-if (replayDestination && (!exactCase || replayDestination !== 'bbq')) throw Error('Invalid replay destination');
+const replayLeg = Number(process.env.REPLAY_LEG ?? 1);
+if (replayDestination && (!exactCase || !/^[a-z][a-z0-9-]*$/.test(replayDestination) ||
+    ![1, 2, 3].includes(replayLeg))) throw Error('Invalid replay destination or leg');
 const arrivalTimeout = Number(process.env.WALK_TIMEOUT_MS ?? 120000);
 if (![120000, 240000].includes(arrivalTimeout)) throw Error('Unsupported walk timeout');
 if (process.env.CIRCLECI && (exactCase || full !== (slice !== null))) {
@@ -170,15 +172,14 @@ function installInputObservation() {
   }
 }
 
-function startTrace() {
-  const points = [];
+function startTrace(leg) {
   const start = performance.now();
   const sample = () => {
     const nk = window.__nk;
     const w = nk?.W3;
     const t = w?.tr;
     const rounded = n => Number.isFinite(n) ? Math.round(n * 1000) / 1000 : null;
-    points.push({
+    return window.__cloudTraceSample(leg, {
       ms: Math.round(performance.now() - start),
       place: nk?.place?.id ?? null, world: w?.actorHead()?.toArray().map(rounded) ?? null,
       trip: t ? {
@@ -187,14 +188,13 @@ function startTrace() {
       } : null,
     });
   };
-  sample();
-  const timer = setInterval(sample, 500);
-  window.__cloudStopTrace = keep => {
+  const timer = setInterval(() => void sample().catch(() => {}), 500);
+  window.__cloudStopTrace = async keep => {
     clearInterval(timer);
-    if (keep) sample();
     delete window.__cloudStopTrace;
-    return keep ? points : null;
+    if (keep) await sample();
   };
+  return sample();
 }
 
 async function visitThree(page, row, legacyIds) {
@@ -202,6 +202,20 @@ async function visitThree(page, row, legacyIds) {
   const go = page.locator('.bar [data-dk="go"]');
   const map = page.locator('#p-map');
   const visited = new Set();
+  let activeTrace;
+  await page.exposeBinding('__cloudTraceSample', ({ frame }, leg, point) => {
+    if (frame === page.mainFrame() && activeTrace?.leg === leg && activeTrace.points.length < 600) {
+      activeTrace.points.push(point);
+    }
+  });
+  page.on('framenavigated', frame => {
+    if (activeTrace && frame === page.mainFrame() && activeTrace.navigations.length < 10) {
+      const url = URL.canParse(frame.url()) ? new URL(frame.url()) : null;
+      activeTrace.navigations.push({
+        at: new Date().toISOString(), path: url ? url.origin + url.pathname : null,
+      });
+    }
+  });
   for (let leg = 1; leg <= 3; leg++) {
     try {
       await go.click({ timeout: 30000 });
@@ -213,9 +227,10 @@ async function visitThree(page, row, legacyIds) {
       throw error;
     }
     const origin = await page.evaluate(() => window.__nk?.place?.id);
-    const forced = leg === 1 ? replayDestination : null;
+    const forced = leg === replayLeg ? replayDestination : null;
+    const reserved = leg < replayLeg ? replayDestination : null;
     const allowed = candidate => candidate.id !== origin && !visited.has(candidate.id) &&
-      (!forced || candidate.id === forced);
+      candidate.id !== reserved && (!forced || candidate.id === forced);
     const preferred = candidates => {
       const pins = candidates.filter(candidate => candidate.surface === 'pin' && allowed(candidate));
       const legacy = candidates.filter(candidate => candidate.surface === 'legacy' && allowed(candidate));
@@ -248,8 +263,10 @@ async function visitThree(page, row, legacyIds) {
     let lastError;
     let clicked = false;
 
-    await page.evaluate(startTrace);
+    const trace = { leg, points: [], navigations: [] };
+    activeTrace = trace;
     try {
+      await page.evaluate(startTrace, leg);
       while (performance.now() < clickUntil) {
         const current = preferred((await mapCandidates(map, legacyIds)).filter(item => item.id === choice.id))[0];
         destinationMissing = !current;
@@ -310,15 +327,21 @@ async function visitThree(page, row, legacyIds) {
         }, choice.id, { timeout: arrivalTimeout });
         await arrival.dispose();
       } catch (error) {
-        record.trace = await page.evaluate(() => window.__cloudStopTrace?.(true)).catch(() => null);
+        await page.evaluate(() => window.__cloudStopTrace?.(true)).catch(() => {});
         await diagnostic(page, row, 'arrival-timeout', leg, error, {
           destination: choice.id, origin, issuedAt, timeoutMs: arrivalTimeout,
-          traceSamples: record.trace?.length ?? 0,
+          traceSamples: trace.points.length,
         });
         throw error;
       }
+    } catch (error) {
+      await page.evaluate(() => window.__cloudStopTrace?.(true)).catch(() => {});
+      record.trace = trace.points;
+      record.traceNavigations = trace.navigations;
+      throw error;
     } finally {
       await page.evaluate(() => window.__cloudStopTrace?.(false)).catch(() => {});
+      activeTrace = null;
     }
     record.arrived = true;
     visited.add(choice.id);

@@ -21,6 +21,16 @@ on:
         description: Skip the historical replay jobs
         type: boolean
         default: false
+      trace_case:
+        description: Run a single Beta case to collect a route trace
+        type: string
+      trace_destination:
+        description: Optional exact destination ID to select on the requested leg
+        type: string
+      trace_leg:
+        description: Route leg for the exact destination
+        type: string
+        default: '1'
 permissions:
   actions: read
   contents: read
@@ -29,7 +39,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   replay:
-    if: inputs.full && !inputs.matrix_only && !inputs.replay_run
+    if: inputs.full && !inputs.trace_case && !inputs.matrix_only && !inputs.replay_run
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
@@ -51,7 +61,7 @@ jobs:
           path: replay-out/
           retention-days: 7
   diagnostics:
-    if: always() && !cancelled() && inputs.full && !inputs.matrix_only && (inputs.replay_run || needs.replay.result == 'success')
+    if: always() && !cancelled() && inputs.full && !inputs.trace_case && !inputs.matrix_only && (inputs.replay_run || needs.replay.result == 'success')
     needs: replay
     runs-on: ubuntu-latest
     steps:
@@ -79,7 +89,7 @@ jobs:
           retention-days: 7
   matrix:
     needs: diagnostics
-    if: always() && !cancelled() && (!inputs.full || inputs.matrix_only || needs.diagnostics.result == 'success')
+    if: always() && !cancelled() && !inputs.trace_case && (!inputs.full || inputs.matrix_only || needs.diagnostics.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 355
     strategy:
@@ -110,8 +120,31 @@ jobs:
           name: shard-${{ matrix.index }}-${{ matrix.batch }}
           path: cloud-out/
           retention-days: 7
+  trace:
+    if: inputs.trace_case
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET: beta
+      REPLAY_CASE: ${{ inputs.trace_case }}
+      REPLAY_DESTINATION: ${{ inputs.trace_destination }}
+      REPLAY_LEG: ${{ inputs.trace_leg }}
+      REPLAY_MAP: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: node matrix.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trace-case
+          path: cloud-out/
+          retention-days: 7
   report:
-    if: always()
+    if: always() && !inputs.trace_case
     needs: matrix
     runs-on: ubuntu-latest
     steps:
