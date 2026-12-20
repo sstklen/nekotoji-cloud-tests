@@ -177,7 +177,7 @@ try {
   for (const scenario of assigned) {
     const start = performance.now();
     const row = { ...scenario, readySeconds: null, visits: [] };
-    if (exactCase) Object.assign(row, { arrivalTimeout, replayDestination: replayDestination ?? null, mapStates: [] });
+    if (exactCase) Object.assign(row, { arrivalTimeout, replayDestination: replayDestination || null, mapStates: [] });
     const { context, page } = await guest(browser, scenario, row);
     let step = 'prepare clock';
     try {

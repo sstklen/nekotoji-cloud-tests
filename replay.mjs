@@ -75,7 +75,7 @@ async function report(root, output) {
     const expected = id === bbq ? 3 : rows[0]?.failures.length ? 2 : 1;
     if (rows.length !== expected || rows.some((row, i) =>
       row.id !== id || row.arrivalTimeout !== (id !== bbq && i === 1 ? 240000 : 120000) ||
-      row.replayDestination !== (id === bbq ? 'bbq' : null))) {
+      (row.replayDestination || null) !== (id === bbq ? 'bbq' : null))) {
       throw Error('Incomplete or inconsistent replay: ' + id);
     }
 

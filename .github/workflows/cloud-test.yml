@@ -13,14 +13,19 @@ on:
         type: choice
         options: [beta, both]
         default: beta
+      replay_run:
+        description: GitHub run ID with the seven completed replay artifacts
+        type: string
+        required: false
 permissions:
+  actions: read
   contents: read
 concurrency:
   group: cloud-test
   cancel-in-progress: false
 jobs:
   replay:
-    if: inputs.full
+    if: inputs.full && !inputs.replay_run
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
@@ -42,7 +47,7 @@ jobs:
           path: replay-out/
           retention-days: 7
   diagnostics:
-    if: inputs.full && needs.replay.result == 'success'
+    if: always() && !cancelled() && inputs.full && (inputs.replay_run || needs.replay.result == 'success')
     needs: replay
     runs-on: ubuntu-latest
     steps:
@@ -50,7 +55,15 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/download-artifact@v4
+        if: '!inputs.replay_run'
         with:
+          pattern: replay-*
+          path: replay-out
+      - uses: actions/download-artifact@v4
+        if: inputs.replay_run
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.replay_run }}
           pattern: replay-*
           path: replay-out
       - run: node replay.mjs --report replay-out
