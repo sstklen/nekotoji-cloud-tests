@@ -6,6 +6,8 @@ const selected = targets();
 const full = process.env.FULL === '1';
 const slice = process.env.SLICE === undefined ? null : Number(process.env.SLICE);
 const exactCase = process.env.REPLAY_CASE;
+const replayDestination = process.env.REPLAY_DESTINATION;
+if (replayDestination && (!exactCase || replayDestination !== 'bbq')) throw Error('Invalid replay destination');
 const arrivalTimeout = Number(process.env.WALK_TIMEOUT_MS ?? 120000);
 if (![120000, 240000].includes(arrivalTimeout)) throw Error('Unsupported walk timeout');
 if (process.env.CIRCLECI && (full || slice === null || exactCase)) throw Error('CircleCI only supports a rotating slice');
@@ -124,13 +126,20 @@ async function visitThree(page, row) {
       !place.here && place.id !== origin.id && place.key !== origin.map && !visited.has(place.key));
     let choices = remaining(await markers.evaluateAll(readCandidates, usesAtlas));
     let inAtlasList = false;
-    if (usesAtlas && !choices.length) {
+    const forced = leg === 1 ? replayDestination : null;
+    const isForced = place => usesAtlas ? place.id === forced : place.name?.includes('日帰りBBQエリア');
+    if (usesAtlas && (!choices.length || (forced && !choices.some(isForced)))) {
       inAtlasList = true;
       markers = map.locator(seats + ':visible');
       choices = remaining(await markers.evaluateAll(readCandidates, true));
     }
-    if (!choices.length) throw Error('No unvisited destinations available for leg ' + leg);
-    const choice = choices[Math.floor(randomPlace() * choices.length)];
+    if (forced) choices = choices.filter(isForced);
+    if (!choices.length) {
+      if (forced) throw Error('Required map destination unavailable: ' + forced);
+      throw Error('No unvisited destinations available for leg ' + leg);
+    }
+    const choice = forced ? choices[0] : choices[Math.floor(randomPlace() * choices.length)];
+    if (forced) choice.id = forced;
     visited.add(choice.key);
     const record = { destination: choice.name, id: choice.id ?? null, arrived: false };
     row.visits.push(record);
@@ -168,7 +177,7 @@ try {
   for (const scenario of assigned) {
     const start = performance.now();
     const row = { ...scenario, readySeconds: null, visits: [] };
-    if (exactCase) Object.assign(row, { arrivalTimeout, mapStates: [] });
+    if (exactCase) Object.assign(row, { arrivalTimeout, replayDestination: replayDestination ?? null, mapStates: [] });
     const { context, page } = await guest(browser, scenario, row);
     let step = 'prepare clock';
     try {

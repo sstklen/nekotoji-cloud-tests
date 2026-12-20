@@ -15,8 +15,13 @@ const cases = [
 ];
 const bbq = cases.at(-1);
 const wFailure = row => row.failures.includes('Holding W did not activate free walking');
-const bbqFailure = row => row.failures.some(failure => failure.includes('Map destination disappeared: 日帰りBBQエリアへ行く'));
-const routeTimeout = row => row.failures.some(failure => /^walk to three map destinations: page.waitForFunction: Timeout/.test(failure));
+const bbqFailure = row => row.replayDestination === 'bbq' && row.visits[0]?.id === 'bbq' &&
+  row.failures.some(failure => failure.includes('Map destination disappeared:'));
+const bbqUnavailable = row => row.replayDestination === 'bbq' &&
+  row.failures.some(failure => failure.includes('Required map destination unavailable: bbq'));
+const routeTimeout = row => row.visits.some(visit => !visit.arrived) &&
+  row.failures.some(failure => failure.startsWith(
+    'walk to three map destinations: page.waitForFunction: Timeout ' + row.arrivalTimeout + 'ms'));
 
 async function readRow(directory) {
   const names = (await readdir(directory)).filter(name => name.startsWith('rows-matrix-') && name.endsWith('.json'));
@@ -37,7 +42,7 @@ async function run(index) {
     const result = spawnSync(process.execPath, [matrixFile], {
       env: {
         ...process.env, TARGET: 'beta', FULL: '0', REPLAY_CASE: id, REPLAY_MAP: id === bbq ? '1' : '0',
-        WALK_TIMEOUT_MS: String(timeout), OUT_DIR: directory,
+        REPLAY_DESTINATION: id === bbq ? 'bbq' : '', WALK_TIMEOUT_MS: String(timeout), OUT_DIR: directory,
       },
       stdio: 'inherit',
     });
@@ -68,14 +73,18 @@ async function report(root, output) {
     const rows = await Promise.all(attempts.map(name => readRow(join(directory, name))));
     const expected = id === bbq ? 3 : rows[0]?.failures.length ? 2 : 1;
     if (rows.length !== expected || rows.some((row, i) =>
-      row.id !== id || row.arrivalTimeout !== (id !== bbq && i === 1 ? 240000 : 120000))) {
+      row.id !== id || row.arrivalTimeout !== (id !== bbq && i === 1 ? 240000 : 120000) ||
+      row.replayDestination !== (id === bbq ? 'bbq' : null))) {
       throw Error('Incomplete or inconsistent replay: ' + id);
     }
 
     const tests = id === bbq
       ? [{ title: 'BBQ 地點消失', original: '上一輪 GitHub 曾在選到日歸 BBQ 區後失去該地點', matches: bbqFailure,
           step: '按住 W 三秒後開啟出門地圖，依原本的抽樣順序走到選中的日歸 BBQ 區。',
-          expectation: '選到的日歸 BBQ 區仍可點擊，角色能走過去。' }]
+          expectation: '選到的日歸 BBQ 區仍可點擊，角色能走過去。' },
+        { title: '地圖開啟後找不到 BBQ 地點', original: '與上一輪選取後消失的情況分開記錄', matches: bbqUnavailable,
+          step: '按住 W 三秒後開啟出門地圖，找日歸 BBQ 區的地圖標記或地點連結。',
+          expectation: '日歸 BBQ 區至少有一個可用的地圖入口。' }]
       : [{ title: '按 W 後未開始自由走動', original: '上一輪 CircleCI 按住 W 後未進入自由走動',
           matches: wFailure, step: '點進村並立即按住 W 三秒，檢查角色是否進入自由走動。',
           expectation: '角色進村後接到 W 的輸入，開始自由走動。' },
@@ -101,7 +110,8 @@ async function report(root, output) {
       id, baseline: id === bbq ? 'GitHub 地圖的 BBQ 地點消失' : 'CircleCI 沒有開始自由走動',
       attempts: rows.map(row => ({
         seconds: row.arrivalTimeout / 1000, walked: row.visits.filter(visit => visit.arrived).length,
-        wFailed: wFailure(row), bbqMissing: bbqFailure(row), routeTimeout: routeTimeout(row),
+        wFailed: wFailure(row), bbqSelected: row.visits[0]?.id === 'bbq',
+        bbqMissing: bbqFailure(row), bbqUnavailable: bbqUnavailable(row), routeTimeout: routeTimeout(row),
         failures: row.failures,
         file: relative(output, row.file),
       })),
