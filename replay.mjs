@@ -24,6 +24,19 @@ const routeTimeout = row => row.visits.some(visit => !visit.arrived) &&
   row.failures.some(failure => failure.startsWith(
     'walk to three map destinations: page.waitForFunction: Timeout ' + row.arrivalTimeout + 'ms'));
 
+function mapTransition(row) {
+  const destination = row.visits.at(-1);
+  if (!destination || destination.arrived || !row.failures.some(text => text.includes('Map destination disappeared:'))) return false;
+  const leg = row.visits.length;
+  const before = row.mapStates?.find(state => state.leg === leg && state.phase === 'before-click');
+  const after = row.mapStates?.find(state => state.leg === leg && state.phase === 'failure');
+  if (!before || !after || before.classes.includes('hasAtlas') || !after.classes.includes('hasAtlas')) return false;
+  const label = destination.destination.replace(/へ行く$/, '');
+  return before.controls.some(control => !control.id && control.visible && control.label === destination.destination) &&
+    after.controls.some(control => !control.id && !control.visible && control.label === destination.destination) &&
+    after.controls.some(control => control.id?.startsWith('place-') && control.visible && control.label?.startsWith(label + ' · '));
+}
+
 async function readRow(directory) {
   const names = (await readdir(directory)).filter(name => name.startsWith('rows-matrix-') && name.endsWith('.json'));
   if (names.length !== 1) throw Error('Expected exactly one replay row file in ' + directory);
@@ -85,7 +98,12 @@ async function report(root, output) {
           expectation: '選到的日歸 BBQ 區仍可點擊，角色能走過去。' },
         { title: '地圖開啟後找不到 BBQ 地點', original: '與上一輪選取後消失的情況分開記錄', matches: bbqUnavailable,
           step: '按住 W 三秒後開啟出門地圖，找日歸 BBQ 區的地圖標記或地點連結。',
-          expectation: '日歸 BBQ 區至少有一個可用的地圖入口。' }]
+          expectation: '日歸 BBQ 區至少有一個可用的地圖入口。' },
+        { title: '測具選到舊地圖標記，圖集載入後沒有重新定位',
+          original: '同一組曾在選定目的地後失去原本的按鈕。這次發生在 BBQ 之後的下一站。',
+          matches: mapTransition,
+          step: '完成第一站 BBQ，再開啟出門地圖，按測試順序走下一站。',
+          expectation: '圖集接手後，測具應使用仍可見的同一地點入口繼續。' }]
       : [{ title: '按 W 後未開始自由走動', original: '上一輪 CircleCI 按住 W 後未進入自由走動',
           matches: wFailure, step: '點進村並立即按住 W 三秒，檢查角色是否進入自由走動。',
           expectation: '角色進村後接到 W 的輸入，開始自由走動。' },
@@ -112,7 +130,8 @@ async function report(root, output) {
       attempts: rows.map(row => ({
         seconds: row.arrivalTimeout / 1000, walked: row.visits.filter(visit => visit.arrived).length,
         wFailed: wFailure(row), bbqSelected: row.visits[0]?.id === 'bbq',
-        bbqMissing: bbqFailure(row), bbqUnavailable: bbqUnavailable(row), routeTimeout: routeTimeout(row),
+        bbqMissing: bbqFailure(row), bbqUnavailable: bbqUnavailable(row),
+        mapTransition: mapTransition(row), routeTimeout: routeTimeout(row),
         failures: row.failures,
         file: relative(output, row.file),
       })),
