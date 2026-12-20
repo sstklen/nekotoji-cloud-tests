@@ -63,14 +63,17 @@ async function visitThree(page, row) {
     if (await villageTab.isVisible()) await villageTab.click();
     const markers = map.locator('#spots .spot[role="button"]:visible circle.dot');
     await markers.first().waitFor({ timeout: 30000 });
-    const current = await page.evaluate(() => window.__nk?.place?.id);
+    const origin = await page.evaluate(() => {
+      const place = window.__nk?.place;
+      return { id: place?.id ?? null, map: place?.map?.join(',') ?? null };
+    });
     const candidates = await markers.evaluateAll(nodes => nodes.map(node => {
       const spot = node.closest('.spot');
       const x = Number(node.getAttribute('cx'));
       const y = Number(node.getAttribute('cy'));
       return { x, y, key: x + ',' + y, name: spot.getAttribute('aria-label'), here: spot.classList.contains('here') };
     }).filter(place => !place.here));
-    const choices = candidates.filter(place => !visited.has(place.key));
+    const choices = candidates.filter(place => place.key !== origin.map && !visited.has(place.key));
     if (!choices.length) throw Error('No unvisited destinations available for leg ' + leg);
     const choice = choices[Math.floor(randomPlace() * choices.length)];
     visited.add(choice.key);
@@ -92,7 +95,7 @@ async function visitThree(page, row) {
       const place = nk?.place?.id;
       const trip = nk?.W3?.tr;
       return place && place !== current && !trip ? place : null;
-    }, current, { timeout: 120000 });
+    }, origin.id, { timeout: 120000 });
     record.id = await arrival.jsonValue();
     await arrival.dispose();
     record.arrived = true;
