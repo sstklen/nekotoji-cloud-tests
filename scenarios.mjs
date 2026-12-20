@@ -70,3 +70,15 @@ export function random(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+export function coverage(selected, full, slice = null) {
+  if (slice === null) return combinations(selected, full);
+  if (full || !Number.isInteger(slice) || slice < 0 || slice > 7) {
+    throw Error('SLICE must be 0–7 and cannot be combined with FULL=1');
+  }
+  return combinations(['beta'], true)
+    .filter((_, index) => Math.floor(index / 12) % 8 === slice)
+    .flatMap(row => selected.map(target => ({
+      ...row, target, id: target + row.id.slice('beta'.length),
+    })));
+}

@@ -1,37 +1,35 @@
 version: 2.1
 parameters:
-  full:
-    type: boolean
-    default: false
+  slice:
+    type: integer
+    default: -1
   target:
     type: enum
     enum: [beta, both]
     default: beta
 jobs:
   matrix:
-    parameters:
-      batch:
-        type: integer
-        default: 0
     docker:
       - image: mcr.microsoft.com/playwright:v1.66.1-noble
     resource_class: medium
     parallelism: 8
     environment:
-      FULL_INPUT: "<< pipeline.parameters.full >>"
+      SLICE: "<< pipeline.parameters.slice >>"
+      NEKOTOJI_PIPELINE_NUMBER: "<< pipeline.number >>"
       TARGET: "<< pipeline.parameters.target >>"
-      BATCH_INDEX: "<< parameters.batch >>"
     steps:
       - checkout
       - run: npm ci --ignore-scripts
       - run:
-          name: Run guest matrix and monkey
+          name: Run rotating guest slice and monkey
           no_output_timeout: 15m
           command: |
-            if [ "$FULL_INPUT" = "true" ]; then export FULL=1 BATCH_TOTAL=4; fi
-            export OUT_DIR="cloud-out/shard-$CIRCLE_NODE_INDEX-$BATCH_INDEX"
+            if [ "$SLICE" = "-1" ]; then
+              export SLICE=$(( (NEKOTOJI_PIPELINE_NUMBER - 1) % 8 ))
+            fi
+            export OUT_DIR="cloud-out/shard-$CIRCLE_NODE_INDEX"
             node matrix.mjs
-            if [ "$CIRCLE_NODE_INDEX" = "0" ] && [ "$BATCH_INDEX" = "0" ]; then node monkey.mjs; fi
+            if [ "$CIRCLE_NODE_INDEX" = "0" ]; then node monkey.mjs; fi
       - store_artifacts:
           path: cloud-out
       - persist_to_workspace:
@@ -50,37 +48,8 @@ jobs:
           path: cloud-out
 workflows:
   cloud-test:
-    when:
-      not: << pipeline.parameters.full >>
     jobs:
       - matrix
       - report:
           requires:
             - matrix: [success, failed, canceled]
-  cloud-test-full:
-    when: << pipeline.parameters.full >>
-    jobs:
-      - matrix:
-          name: matrix-0
-          batch: 0
-      - matrix:
-          name: matrix-1
-          batch: 1
-          requires:
-            - matrix-0: [success, failed, canceled]
-      - matrix:
-          name: matrix-2
-          batch: 2
-          requires:
-            - matrix-1: [success, failed, canceled]
-      - matrix:
-          name: matrix-3
-          batch: 3
-          requires:
-            - matrix-2: [success, failed, canceled]
-      - report:
-          requires:
-            - matrix-0: [success, failed, canceled]
-            - matrix-1: [success, failed, canceled]
-            - matrix-2: [success, failed, canceled]
-            - matrix-3: [success, failed, canceled]

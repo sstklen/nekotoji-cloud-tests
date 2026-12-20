@@ -1,10 +1,20 @@
 import { boot, collect, guest, ready, samplePixels, saveRows, screenshot, walk } from './guest.mjs';
-import { combinations, random, shard, targets, weather } from './scenarios.mjs';
+import { combinations, coverage, random, shard, targets, weather } from './scenarios.mjs';
 
 const split = shard();
 const selected = targets();
 const full = process.env.FULL === '1';
-const scenarios = combinations(selected, full);
+const slice = process.env.SLICE === undefined ? null : Number(process.env.SLICE);
+const exactCase = process.env.REPLAY_CASE;
+const arrivalTimeout = Number(process.env.WALK_TIMEOUT_MS ?? 120000);
+if (![120000, 240000].includes(arrivalTimeout)) throw Error('Unsupported walk timeout');
+if (process.env.CIRCLECI && (full || slice === null || exactCase)) throw Error('CircleCI only supports a rotating slice');
+const scenarios = exactCase
+  ? combinations(selected, true).filter(row => row.id === exactCase)
+  : coverage(selected, full, slice);
+if (exactCase && (scenarios.length !== 1 || split.total !== 1 || split.batches !== 1)) {
+  throw Error('Replay requires one known scenario and one shard');
+}
 const limit = Number(process.env.LOCAL_LIMIT ?? 0);
 if (limit && (process.env.CI || split.total !== 1 || limit !== 2)) throw Error('LOCAL_LIMIT supports two cases on one local runner');
 const assigned = scenarios.filter((_, i) => i % split.total === split.index && Math.floor(i / split.total) % split.batches === split.batch);
@@ -49,6 +59,30 @@ async function inspect(page, row, phase) {
   if (!view.actor.inside) row.failures.push(phase + ': projected avatar outside viewport or W3 absent');
   if (ground.points < 5) row.failures.push(phase + ': insufficient unobstructed ground samples');
   if (ground.white >= .95) row.failures.push(phase + ': ground sample almost entirely white');
+}
+
+async function mapSnapshot(page, leg, phase) {
+  return page.evaluate(({ leg, phase }) => {
+    const panel = document.querySelector('#p-map');
+    if (!panel) return { leg, phase, panel: null };
+    const trip = window.__nk?.W3?.tr;
+    const controls = [...panel.querySelectorAll('[data-atlas], [data-dest], #spots .spot')]
+      .map(node => ({
+        id: node.dataset.atlas ?? node.dataset.dest ?? null,
+        label: node.getAttribute('aria-label') ?? node.title,
+        point: [...node.querySelectorAll('circle.dot')].map(dot => [dot.getAttribute('cx'), dot.getAttribute('cy')]),
+        visible: !!node.getClientRects().length && getComputedStyle(node).visibility === 'visible',
+      }));
+    return {
+      leg, phase, hidden: panel.hidden, classes: panel.className,
+      tabs: [...panel.querySelectorAll('.region-switch [aria-selected]')].map(node => ({
+        id: node.id, label: node.textContent, selected: node.getAttribute('aria-selected'),
+      })),
+      place: window.__nk?.place?.id,
+      trip: trip ? { to: trip.to, free: !!trip.free, held: !!trip.hold } : null,
+      controls,
+    };
+  }, { leg, phase });
 }
 
 async function visitThree(page, row) {
@@ -100,6 +134,7 @@ async function visitThree(page, row) {
     visited.add(choice.key);
     const record = { destination: choice.name, id: choice.id ?? null, arrived: false };
     row.visits.push(record);
+    if (process.env.REPLAY_MAP === '1') row.mapStates.push(await mapSnapshot(page, leg, 'before-click'));
     const spot = usesAtlas
       ? atlas.locator(`${inAtlasList ? '.atlasSide button' : '.atlasStage button.atlasPin'}[data-atlas="place-${choice.id}"]`)
       : map.locator(`#spots .spot:has(circle.dot[cx="${choice.x}"][cy="${choice.y}"])`);
@@ -118,7 +153,7 @@ async function visitThree(page, row) {
       const place = nk?.place?.id;
       const trip = nk?.W3?.tr;
       return place && place !== current && (!expected || place === expected) && !trip ? place : null;
-    }, { current: origin.id, expected: choice.id }, { timeout: 120000 });
+    }, { current: origin.id, expected: choice.id }, { timeout: arrivalTimeout });
     record.id = await arrival.jsonValue();
     await arrival.dispose();
     record.arrived = true;
@@ -133,6 +168,7 @@ try {
   for (const scenario of assigned) {
     const start = performance.now();
     const row = { ...scenario, readySeconds: null, visits: [] };
+    if (exactCase) Object.assign(row, { arrivalTimeout, mapStates: [] });
     const { context, page } = await guest(browser, scenario, row);
     let step = 'prepare clock';
     try {
@@ -171,6 +207,10 @@ try {
       await visitThree(page, row);
     } catch (error) {
       row.failures.push(step + ': ' + error.message.split('\n')[0]);
+      if (exactCase) {
+        const state = await mapSnapshot(page, row.visits.length, 'failure').catch(() => null);
+        if (state) row.mapStates.push(state);
+      }
       await screenshot(page, row, '-failure').catch(() => {});
     } finally {
       await collect(page, row);
@@ -178,10 +218,10 @@ try {
       row.durationSeconds = Number(((performance.now() - start) / 1000).toFixed(3));
       rows.push(row);
       console.log(JSON.stringify(row));
-      await saveRows('matrix', split, rows, startedAt, { selected, full });
+      await saveRows('matrix', split, rows, startedAt, { selected, full, slice });
     }
   }
 } finally {
   await browser.close();
 }
-if (!rows.length) await saveRows('matrix', split, rows, startedAt, { selected, full });
+if (!rows.length) await saveRows('matrix', split, rows, startedAt, { selected, full, slice });

@@ -1,10 +1,11 @@
 # 線上猫治村訪客測試矩陣
 
-推到 `main` 時，GitHub Actions 與 CircleCI 預設各跑 beta 的 20 組小矩陣。GitHub 分 4 台，CircleCI 以 `CIRCLE_NODE_INDEX` 和 `CIRCLE_NODE_TOTAL` 分 8 台。兩邊各由第 0 台在矩陣後跑一次每站 5 分鐘的 monkey。全量仍分成同樣的邏輯分片，GitHub 每片再切 8 批、同時最多 4 台，CircleCI 分 4 波、每波 8 台，以配合單一 job 的時限。用相同 commit 與參數重跑，可重現測試組合、三個地點的抽樣方式與 monkey 的隨機數序列。網站依狀態改變時，實際可按的按鈕也會不同。
+推到 `main` 時，GitHub Actions 預設跑 beta 的 20 組小矩陣。完整矩陣只在 GitHub 執行，分 4 片，每片再切 8 批，同時最多 4 台。CircleCI 每個 pipeline 只跑每站 96 組，由 8 台平均分工。兩邊都由第 0 台加跑每站 5 分鐘的猴子測試。用相同 commit 與參數重跑，可重現測試組合、三個地點的抽樣方式與 monkey 的隨機數序列。網站依狀態改變時，實際可按的按鈕也會不同。
 
 | 參數 | 預設 | 選項 |
 | --- | --- | --- |
-| `FULL` | `0`，每站 20 組 | `1`，每站 768 組 |
+| `FULL` | GitHub `0`，每站 20 組 | GitHub `1`，每站 768 組，先跑指定案例重驗 |
+| `SLICE` | CircleCI 自動輪替 | CircleCI `0`–`7`，手動指定八批之一，每站 96 組 |
 | `TARGET` | `beta` | `both`，beta 與 prod，各自覆蓋完整的語言、尺寸、日期及天氣 |
 | `MONKEY_SEED` | `village-monkey-v1` | 直接執行 `monkey.mjs` 時可指定其他種子 |
 
@@ -20,10 +21,10 @@ gh workflow run cloud-test.yml --repo sstklen/nekotoji-cloud-tests --ref main \
   -f full=true -f target=both
 ```
 
-CircleCI 的 Run Pipeline 面板選 `main`，設定 `full=true`、`target=both`。既有程式若使用 CircleCI GitHub OAuth 專案的 API，對 `POST /api/v2/project/gh/sstklen/nekotoji-cloud-tests/pipeline` 送以下 JSON，沿用該機器既有授權：
+CircleCI 的 Run Pipeline 面板選 `main`，指定 `target=beta` 或 `both`。留 `slice=-1` 時，依 pipeline 編號自動輪替第 0 至 7 批。八批互不重疊，合起來涵蓋每站 768 組。若有編號的 pipeline 被取消或只執行 GitHub，用指定 `slice` 補跑該批。CircleCI 只接受每輪一批，`~/bin/cloudtest` 應將 `FULL=1` 的請求送往 GitHub，並將 CircleCI 的 `SLICE` 轉成 `slice` 整數：
 
 ```json
-{"branch":"main","parameters":{"full":true,"target":"both"}}
+{"branch":"main","parameters":{"slice":3,"target":"beta"}}
 ```
 
 本機只驗兩組，使用 Node.js 22：
@@ -42,5 +43,5 @@ node summarize.mjs cloud-out/local
 - Beta 村鐘攔截 `HEAD /village-clock.js?sync=…`，回傳合規的 `Date` 和 `Age: 0`。Playwright 也固定瀏覽器的壁鐘，覆蓋目前 prod 的舊版時間來源。天氣以本地回覆讓日本氣象廳資料走既有 Open-Meteo 備援，再注入晴、雨、雪、陰天。矩陣核對遊戲實際時間、語言與天氣文字。站上版本沒有提供選定語言時，會寫入報告。
 - 進村時間以導航開始到按鈕通過 Playwright 可點擊性檢查為準。按下後立即以正常速度按住 W 三秒，然後使用遊戲內建測試快轉，點三個不同地點並等角色走完全程。角色取 `W3.actorHead()`，由 `W3.proj` 投影至畫面。W 後與最後一站保留原始座標、下方可見場景的 RGB 樣本統計與 PNG。地面檢查是螢幕下方的畫面抽樣，效果接近玩家看到的畫面。
 - Monkey 在正常速度下五分鐘內隨機按可見按鈕與走路，連續兩次採樣幾乎全白或全黑、逾時、請求錯誤和 JS 錯誤都記錄。報告附可取得的事件截圖。瀏覽器完全無反應時，會記錄事件及截圖失敗原因。
-- GitHub 下載 `cloud-test-report` artifact。CircleCI 開 `report` job 的 Artifacts。保留 `report.html` 和旁邊的 shard 目錄一起開，縮圖才有資料。報告順序為失敗、每組數字、縮圖。CI 結論代表分片與最小操作流程執行完成，各組的遊戲缺陷、HTTP 錯誤與截圖以報告為準。
-- `estimate.json` 用已完成三段步行的樣本估算全矩陣的請求數、時間及 CircleCI Docker Medium 點數。缺完整樣本會標示完成數。估算採 [CircleCI Docker Medium 10 點／分鐘](https://circleci.com/pricing/price-list/)，另有排隊、安裝、彙總、儲存等用量。
+- GitHub 下載 `cloud-test-report` artifact。完整執行另有較早完成的 `diagnostic-report`，包含指定案例的兩種等待上限、地圖狀態及 `FINDINGS.md`。CircleCI 開 `report` job 的 Artifacts。保留 `report.html` 和旁邊的 shard 目錄一起開，縮圖才有資料。報告順序為失敗、每組數字、縮圖。CI 結論代表分片與最小操作流程執行完成，各組的遊戲缺陷、HTTP 錯誤與截圖以報告為準。
+- `estimate.json` 保留已執行組數、三段步行完成數及請求數。CircleCI 每輪只執行選定的一批，計算額度採 [CircleCI Docker Medium 10 點／分鐘](https://circleci.com/pricing/price-list/)。

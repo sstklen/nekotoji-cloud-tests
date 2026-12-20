@@ -19,7 +19,50 @@ concurrency:
   group: cloud-test
   cancel-in-progress: false
 jobs:
+  replay:
+    if: inputs.full
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        index: [0, 1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: node replay.mjs ${{ matrix.index }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-${{ matrix.index }}
+          path: replay-out/
+          retention-days: 7
+  diagnostics:
+    if: inputs.full && needs.replay.result == 'success'
+    needs: replay
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: replay-*
+          path: replay-out
+      - run: node replay.mjs --report replay-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagnostic-report
+          path: replay-out/
+          retention-days: 7
   matrix:
+    needs: diagnostics
+    if: always() && !cancelled() && (!inputs.full || needs.diagnostics.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 355
     strategy:
@@ -62,6 +105,11 @@ jobs:
         with:
           pattern: shard-*
           path: cloud-out
+      - uses: actions/download-artifact@v4
+        if: inputs.full
+        with:
+          name: diagnostic-report
+          path: cloud-out/diagnostics
       - run: node summarize.mjs cloud-out --require-complete
       - uses: actions/upload-artifact@v4
         if: always()
