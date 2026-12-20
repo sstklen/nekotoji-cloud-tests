@@ -1,0 +1,21 @@
+name: cloud-test
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: cloud-test
+  cancel-in-progress: false
+jobs:
+  coldstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
+      - run: node coldstart.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: cloud-test, path: cloud-out/, retention-days: 7 }
