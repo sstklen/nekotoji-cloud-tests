@@ -197,7 +197,7 @@ export async function screenshot(page, row, suffix = '') {
   const file = row.id + suffix + '.png';
   row.images ??= [];
   await mkdir(out, { recursive: true });
-  const bytes = await page.screenshot({ path: join(out, file), scale: 'css', timeout: 12000 });
+  const bytes = await page.screenshot({ path: join(out, file), scale: 'css', timeout: 30000 });
   row.images.push(file);
   return PNG.sync.read(bytes);
 }

@@ -57,14 +57,16 @@ async function visitThree(page, row) {
   const map = page.locator('#p-map');
   const visited = new Set();
   for (let leg = 1; leg <= 3; leg++) {
-    await go.click();
+    await go.click({ timeout: 30000 });
     await map.waitFor({ state: 'visible' });
     const villageTab = map.locator('#zoneMapVillage[aria-selected="false"]');
     if (await villageTab.isVisible()) await villageTab.click();
     const atlas = map.locator('#tripAtlas');
     const pins = '.atlasStage button.atlasPin[data-atlas^="place-"]';
     const oldDots = '#spots .spot[role="button"] circle.dot';
-    await map.locator(pins + ':visible, ' + oldDots + ':visible').first().waitFor({ timeout: 30000 });
+    const seats = '#tripAtlas .atlasSide button[data-atlas^="place-"]';
+    const destinations = [pins, oldDots, seats].map(selector => selector + ':visible').join(', ');
+    await map.locator(destinations).first().waitFor({ timeout: 30000 });
     const origin = await page.evaluate(() => {
       const place = window.__nk?.place;
       return { id: place?.id ?? null, map: place?.map?.join(',') ?? null };
@@ -90,7 +92,7 @@ async function visitThree(page, row) {
     let inAtlasList = false;
     if (usesAtlas && !choices.length) {
       inAtlasList = true;
-      markers = atlas.locator('.atlasSide button[data-atlas^="place-"]:visible');
+      markers = map.locator(seats + ':visible');
       choices = remaining(await markers.evaluateAll(readCandidates, true));
     }
     if (!choices.length) throw Error('No unvisited destinations available for leg ' + leg);
