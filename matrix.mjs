@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { boot, collect, guest, ready, samplePixels, saveRows, screenshot, walk } from './guest.mjs';
+import { mapMarkerInput } from './map-marker.mjs';
 import { combinations, coverage, random, shard, targets, weather } from './scenarios.mjs';
 
 const split = shard();
@@ -258,7 +259,8 @@ async function visitThree(page, row, legacyIds) {
     const clickUntil = performance.now() + 30000;
     const surfaces = [choice.surface];
     record.mapSurfaces = surfaces;
-    let scrolled = false;
+    let markerReady = false;
+    let inputSent = false;
     let destinationMissing = false;
     let lastError;
     let clicked = false;
@@ -278,26 +280,18 @@ async function visitThree(page, row, legacyIds) {
             : `${current.surface === 'pin' ? atlasPins : atlasList}[data-atlas="place-${current.id}"]`;
           const control = map.locator(selector + ':visible');
           const hit = current.surface === 'legacy' ? control.locator('circle.dot') : control;
+          const hitSelector = '#p-map ' + selector + (current.surface === 'legacy' ? ' circle.dot' : '');
           try {
-            const timeout = Math.max(1, Math.min(2500, clickUntil - performance.now()));
-            await hit.scrollIntoViewIfNeeded({ timeout });
-            const box = await hit.boundingBox({ timeout });
-            if (!box) continue;
-            scrolled = true;
-            if (current.surface === 'legacy') {
-              const x = box.x + box.width / 2;
-              const y = box.y + box.height / 2;
-              const underPointer = await control.evaluate(
-                (node, { x, y }) => node.contains(document.elementFromPoint(x, y)), { x, y }, { timeout });
-              if (underPointer) await hit.click({ timeout });
-              else await control.press('Enter', { timeout });
-            } else {
-              await control.click({ timeout });
-            }
+            const timeout = () => Math.max(1, Math.min(2500, clickUntil - performance.now()));
+            const input = await mapMarkerInput(page, hit, hitSelector, timeout());
+            markerReady = true;
+            if (input === 'keyboard') await control.press('Enter', { timeout: timeout() });
+            else await hit.click({ timeout: timeout() });
+            inputSent = true;
             const started = await page.waitForFunction(id => {
               const nk = window.__nk;
               return nk?.W3?.tr?.to === id || nk?.place?.id === id;
-            }, choice.id, { timeout }).catch(() => null);
+            }, choice.id, { timeout: timeout() }).catch(() => null);
             if (started) {
               await started.dispose();
               clicked = true;
@@ -310,8 +304,8 @@ async function visitThree(page, row, legacyIds) {
         }
         await sleep(150);
       }
-      if (!clicked && (!scrolled || await map.isVisible())) {
-        const kind = scrolled ? 'map-action' : 'scroll-timeout';
+      if (!clicked && (!inputSent || await map.isVisible())) {
+        const kind = inputSent ? 'map-action' : markerReady ? 'map-input' : 'scroll-timeout';
         const error = destinationMissing && await map.isVisible()
           ? Error('Map destination disappeared: ' + choice.name)
           : lastError ?? Error('Map destination could not be activated: ' + choice.name);
