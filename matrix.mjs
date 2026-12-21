@@ -264,6 +264,10 @@ async function visitThree(page, row, legacyIds) {
     let destinationMissing = false;
     let lastError;
     let clicked = false;
+    const routeStarted = id => {
+      const nk = window.__nk;
+      return nk?.W3?.tr?.to === id || nk?.place?.id === id;
+    };
 
     const trace = { leg, points: [], navigations: [] };
     activeTrace = trace;
@@ -288,10 +292,7 @@ async function visitThree(page, row, legacyIds) {
             if (input === 'keyboard') await control.press('Enter', { timeout: timeout() });
             else await hit.click({ timeout: timeout() });
             inputSent = true;
-            const started = await page.waitForFunction(id => {
-              const nk = window.__nk;
-              return nk?.W3?.tr?.to === id || nk?.place?.id === id;
-            }, choice.id, { timeout: timeout() }).catch(() => null);
+            const started = await page.waitForFunction(routeStarted, choice.id, { timeout: timeout() }).catch(() => null);
             if (started) {
               await started.dispose();
               clicked = true;
@@ -299,6 +300,11 @@ async function visitThree(page, row, legacyIds) {
             }
             if (!await map.isVisible()) break;
           } catch (error) {
+            // Closing the map can delay Playwright's acknowledgement of a delivered click.
+            if (await page.evaluate(routeStarted, choice.id).catch(() => false)) {
+              clicked = true;
+              break;
+            }
             lastError = error;
           }
         }
