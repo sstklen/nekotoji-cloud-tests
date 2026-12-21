@@ -14,7 +14,7 @@ export const boot = () => chromium.launch({ args: [
 
 let nextRequest = Promise.resolve();
 let lastStart = -Infinity;
-let productionUserAgent;
+const userAgents = new WeakMap();
 async function spaceRequest(row) {
   const gap = row.target === 'prod' && process.env.GITHUB_ACTIONS ? 600 : 200;
   const ticket = nextRequest.then(async () => {
@@ -60,25 +60,30 @@ export async function guest(browser, scenario, row, { simulate = true } = {}) {
     jsErrors: [], httpErrors: [], networkErrors: [], failures: [], longTasks: null,
   });
 
-  if (scenario.target === 'prod' && process.env.GITHUB_ACTIONS && !productionUserAgent) {
+  if (!userAgents.has(browser)) {
     const cdp = await browser.newBrowserCDPSession();
     try {
       const { userAgent } = await cdp.send('Browser.getVersion');
-      productionUserAgent = userAgent + ' NekotojiTester/gh-actions';
+      userAgents.set(browser, userAgent + ' NekotojiTester/gh-actions');
     } finally {
       await cdp.detach();
     }
   }
+  row.userAgent = userAgents.get(browser);
   const context = await browser.newContext({
     viewport: { width: scenario.width, height: scenario.height }, deviceScaleFactor: scenario.dpr,
     locale: scenario.locale, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block',
-    acceptDownloads: false,
-    ...(scenario.target === 'prod' && productionUserAgent ? { userAgent: productionUserAgent } : {}),
+    acceptDownloads: false, userAgent: row.userAgent,
   });
   try {
     await context.addInitScript(({ origin, locale }) => {
-      if (location.origin === origin && !localStorage.getItem('nekotoji-lang')) {
-        localStorage.setItem('nekotoji-lang', locale);
+      if (location.origin === origin) {
+        if (!localStorage.getItem('nekotoji-lang')) localStorage.setItem('nekotoji-lang', locale);
+        if (!localStorage.getItem('nekotoji-entry-preferences')) {
+          localStorage.setItem('nekotoji-entry-preferences', JSON.stringify({
+            enabled: false, size: 'normal', play: 'guided', input: 'tap',
+          }));
+        }
       }
       window.__cloudLongTasks = { count: 0, supported: false, drain: () => {} };
       if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
