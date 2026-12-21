@@ -78,6 +78,12 @@ for (const [provider, group] of groups) {
         issues.push(provider + ': expected one complete five-minute monkey run on ' + target);
       }
     }
+    if (process.env.EXPECTED_GAME_VER) {
+      const mismatches = matrixRows.filter(row => row.ver !== process.env.EXPECTED_GAME_VER);
+      if (mismatches.length) {
+        issues.push(provider + ': ' + mismatches.length + ' rows did not load ' + process.env.EXPECTED_GAME_VER);
+      }
+    }
   }
   const targets = [];
   for (const target of selected) {

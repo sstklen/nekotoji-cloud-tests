@@ -371,8 +371,14 @@ try {
       await page.clock.setFixedTime(new Date(row.date));
       step = 'wait for village gate';
       await page.addInitScript(installInputObservation);
-      let legacyIds;
-      const enter = await ready(page, row, html => { legacyIds = legacyPlaceIds(html); });
+      let legacyIds, hasEntryPreferences;
+      const enter = await ready(page, row, html => {
+        legacyIds = legacyPlaceIds(html);
+        hasEntryPreferences = html.includes('onboarding-entry.js');
+      });
+      if (process.env.EXPECTED_GAME_VER && row.ver !== process.env.EXPECTED_GAME_VER) {
+        throw Error('Unexpected game VER: ' + row.ver);
+      }
       step = 'enter village';
       await enter();
       step = 'hold W and measure frame';
@@ -393,6 +399,19 @@ try {
         await diagnostic(page, row, 'w-input', null, inputError, { wDownAt, wUpAt, input });
       }
       if (inputError) throw inputError;
+      if (hasEntryPreferences) {
+        step = 'close first-visit settings';
+        const entryDialog = page.locator('dialog.entry-preferences[open]');
+        await entryDialog.waitFor({ state: 'visible', timeout: 5000 }).catch(error => {
+          if (error.name !== 'TimeoutError') throw error;
+        });
+        if (await entryDialog.isVisible()) {
+          await entryDialog.getByRole('button', { name: /^(閉じる|關閉|关闭|Close)$/i }).click();
+          await entryDialog.waitFor({ state: 'hidden' });
+          row.closedEntryPreferences = true;
+        }
+      }
+      step = 'measure frame after W';
       try {
         await inspect(page, row, 'after-w');
       } catch (error) {

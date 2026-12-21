@@ -21,8 +21,9 @@ const pad = n => String(n).padStart(2, '0');
 
 export function targets(value = process.env.TARGET ?? 'beta') {
   if (value === 'beta') return ['beta'];
+  if (value === 'prod') return ['prod'];
   if (value === 'both') return ['beta', 'prod'];
-  throw Error('TARGET must be beta or both');
+  throw Error('TARGET must be beta, prod, or both');
 }
 
 export function combinations(selected, full) {

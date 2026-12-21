@@ -14,10 +14,12 @@ export const boot = () => chromium.launch({ args: [
 
 let nextRequest = Promise.resolve();
 let lastStart = -Infinity;
+let productionUserAgent;
 async function spaceRequest(row) {
+  const gap = row.target === 'prod' && process.env.GITHUB_ACTIONS ? 600 : 200;
   const ticket = nextRequest.then(async () => {
-    while (performance.now() - lastStart < 200) {
-      await sleep(Math.ceil(200 - (performance.now() - lastStart)));
+    while (performance.now() - lastStart < gap) {
+      await sleep(Math.ceil(gap - (performance.now() - lastStart)));
     }
     const start = performance.now();
     if (Number.isFinite(lastStart)) {
@@ -58,10 +60,20 @@ export async function guest(browser, scenario, row, { simulate = true } = {}) {
     jsErrors: [], httpErrors: [], networkErrors: [], failures: [], longTasks: null,
   });
 
+  if (scenario.target === 'prod' && process.env.GITHUB_ACTIONS && !productionUserAgent) {
+    const cdp = await browser.newBrowserCDPSession();
+    try {
+      const { userAgent } = await cdp.send('Browser.getVersion');
+      productionUserAgent = userAgent + ' NekotojiTester/gh-actions';
+    } finally {
+      await cdp.detach();
+    }
+  }
   const context = await browser.newContext({
     viewport: { width: scenario.width, height: scenario.height }, deviceScaleFactor: scenario.dpr,
     locale: scenario.locale, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block',
     acceptDownloads: false,
+    ...(scenario.target === 'prod' && productionUserAgent ? { userAgent: productionUserAgent } : {}),
   });
   try {
     await context.addInitScript(({ origin, locale }) => {
@@ -178,7 +190,7 @@ export async function ready(page, row, onDocument) {
   });
   const enter = page.locator('#enter:visible:enabled');
   try {
-    await enter.click({ trial: true, timeout: 120000 });
+    await enter.click({ trial: true, timeout: row.target === 'prod' && process.env.GITHUB_ACTIONS ? 180000 : 120000 });
     const box = await enter.boundingBox();
     if (!box) throw Error('Enter control disappeared after becoming actionable');
     row.readySeconds = Number(((performance.now() - start) / 1000).toFixed(3));

@@ -11,7 +11,7 @@ on:
       target:
         description: Guest test sites
         type: choice
-        options: [beta, both]
+        options: [beta, both, prod]
         default: beta
       replay_run:
         description: GitHub run ID with the seven completed replay artifacts
@@ -31,15 +31,61 @@ on:
         description: Route leg for the exact destination
         type: string
         default: '1'
+      prod_round:
+        description: Production round, spaced two hours after the preceding round
+        type: choice
+        options: ['1', '2', '3']
+        default: '1'
+      expected_ver:
+        description: Required production page VER
+        type: string
 permissions:
   actions: read
   contents: read
 concurrency:
-  group: cloud-test
+  group: ${{ inputs.target == 'prod' && format('cloud-test-prod-{0}', inputs.prod_round) || 'cloud-test' }}
   cancel-in-progress: false
 jobs:
+  rollout:
+    if: inputs.target == 'prod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      EXPECTED_GAME_VER: ${{ inputs.expected_ver }}
+      PROD_ROUND: ${{ inputs.prod_round }}
+      FULL_MODE: ${{ inputs.full }}
+      MATRIX_ONLY: ${{ inputs.matrix_only }}
+    steps:
+      - name: Wait for the tagged production release and round window
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_GAME_VER" =~ ^[A-Za-z0-9._-]+$ ]]
+          [[ "$PROD_ROUND" =~ ^[1-3]$ && "$FULL_MODE" == true && "$MATRIX_ONLY" == true ]]
+          mkdir -p rollout
+          for attempt in {1..80}; do
+            if curl --fail --silent --show-error --max-time 20 \
+              -A 'NekotojiTester/gh-actions' https://online.washinmura.jp/ -o "$RUNNER_TEMP/game-index.html"; then
+              actual="$(sed -nE "s/^[[:space:]]*const VER[[:space:]]*=[[:space:]]*['\"]([A-Za-z0-9._-]+)['\"].*/\1/p" "$RUNNER_TEMP/game-index.html" | head -1)"
+            else
+              actual=""
+            fi
+            printf '%s round=%s expected=%s actual=%s\n' "$(date -u +%FT%TZ)" "$PROD_ROUND" "$EXPECTED_GAME_VER" "$actual" | tee -a rollout/probes.log
+            if [[ "$actual" == "$EXPECTED_GAME_VER" ]]; then
+              sleep "$(( (PROD_ROUND - 1) * 7200 ))"
+              printf '%s round=%s released to test\n' "$(date -u +%FT%TZ)" "$PROD_ROUND" | tee -a rollout/probes.log
+              exit 0
+            fi
+            sleep 60
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: production-rollout
+          path: rollout/
+          retention-days: 7
   replay:
-    if: inputs.full && !inputs.trace_case && !inputs.matrix_only && !inputs.replay_run
+    if: inputs.full && inputs.target != 'prod' && !inputs.trace_case && !inputs.matrix_only && !inputs.replay_run
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
@@ -88,8 +134,8 @@ jobs:
           path: replay-out/
           retention-days: 7
   matrix:
-    needs: diagnostics
-    if: always() && !cancelled() && !inputs.trace_case && (!inputs.full || inputs.matrix_only || needs.diagnostics.result == 'success')
+    needs: [diagnostics, rollout]
+    if: always() && !cancelled() && !inputs.trace_case && (inputs.target != 'prod' || needs.rollout.result == 'success') && (!inputs.full || inputs.matrix_only || needs.diagnostics.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 355
     strategy:
@@ -101,6 +147,7 @@ jobs:
     env:
       FULL: ${{ inputs.full && '1' || '0' }}
       TARGET: ${{ inputs.target || 'beta' }}
+      EXPECTED_GAME_VER: ${{ inputs.target == 'prod' && inputs.expected_ver || '' }}
       SHARD_INDEX: ${{ matrix.index }}
       SHARD_TOTAL: 4
       BATCH_INDEX: ${{ matrix.batch }}
@@ -144,7 +191,7 @@ jobs:
           path: cloud-out/
           retention-days: 7
   report:
-    if: always() && !inputs.trace_case
+    if: always() && !inputs.trace_case && needs.matrix.result != 'skipped'
     needs: matrix
     runs-on: ubuntu-latest
     steps:
@@ -161,6 +208,8 @@ jobs:
           name: diagnostic-report
           path: cloud-out/diagnostics
       - run: node summarize.mjs cloud-out --require-complete ${{ inputs.matrix_only && '--matrix-only' || '' }}
+        env:
+          EXPECTED_GAME_VER: ${{ inputs.target == 'prod' && inputs.expected_ver || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
