@@ -31,7 +31,9 @@ jobs:
                 exit 2
                 ;;
             esac
-      - checkout
+      - run:
+          name: Checkout over HTTPS (public repo, pinned to this pipeline)
+          command: git clone --no-checkout https://github.com/sstklen/nekotoji-cloud-tests.git . && git checkout --detach "$CIRCLE_SHA1"
       - run: npm ci --ignore-scripts
       - run:
           name: Run guest smoke or one full-matrix slice
@@ -51,7 +53,9 @@ jobs:
       - image: mcr.microsoft.com/playwright:v1.66.1-noble
     resource_class: medium
     steps:
-      - checkout
+      - run:
+          name: Checkout over HTTPS (public repo, pinned to this pipeline)
+          command: git clone --no-checkout https://github.com/sstklen/nekotoji-cloud-tests.git . && git checkout --detach "$CIRCLE_SHA1"
       - attach_workspace:
           at: .
       - run: node summarize.mjs cloud-out --require-complete
