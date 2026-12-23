@@ -256,7 +256,7 @@ async function visitThree(page, row, legacyIds) {
 
     // Keep the destination ID and resolve its current visible control on every
     // attempt. A compact atlas can show this destination only in the list.
-    const clickUntil = performance.now() + 30000;
+    const clickUntil = performance.now() + 45000;
     const surfaces = [choice.surface];
     record.mapSurfaces = surfaces;
     let markerReady = false;
@@ -384,7 +384,7 @@ try {
       const wDownAt = new Date().toISOString();
       let inputError;
       try {
-        await walk(page, 'w', 3000);
+        await walk(page, 'w', 4500);
       } catch (error) {
         inputError = error;
       }

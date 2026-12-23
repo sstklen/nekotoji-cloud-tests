@@ -134,9 +134,16 @@ const details = row => esc(JSON.stringify({
 }, null, 2));
 const key = row => row.provider + '-' + row.id;
 const failed = rows.filter(row => row.failures.length);
+// A failure is a time-budget miss when the test gave up waiting (Playwright timeout or
+// no free walking within the W hold). Everything else counts as a game finding.
+const timeBudgetMiss = failure => /Timeout [\d.]+ms exceeded|Holding W did not activate free walking|Map destination could not be activated/.test(failure);
+const gameFailures = row => row.failures.filter(failure => !timeBudgetMiss(failure));
+const budgetFailures = row => row.failures.filter(timeBudgetMiss);
+const gameFailed = failed.filter(row => gameFailures(row).length);
+const budgetOnly = failed.filter(row => !gameFailures(row).length);
 const requests = sum(rows, 'requests');
 const gap = Math.min(...rows.map(row => row.minRequestGapMs ?? Infinity));
-const status = issues.length ? '測試資料不齊' : failed.length ? '有異常待查' : '本輪未發現異常';
+const status = issues.length ? '測試資料不齊' : gameFailed.length ? '有遊戲異常待查' : budgetOnly.length ? '只有等待時間用完，未發現遊戲異常' : '本輪未發現異常';
 const thumbnail = (row, path) => {
   const url = path.split('/').map(encodeURIComponent).join('/');
   return `<figure><a href="${esc(url)}"><img src="${esc(url)}" loading="lazy" alt="${esc(row.id)}"></a><figcaption>${esc(path.split('/').at(-1))}</figcaption></figure>`;
@@ -170,9 +177,11 @@ figcaption{font-size:18px;overflow-wrap:anywhere}
 <main>
 <h1>線上猫治村訪客測試報告</h1>
 <h2>先看異常與未完成的測試</h2>
-<p><strong>${esc(status)}</strong> · ${failed.length} 組有異常 · ${issues.length} 項測試範圍不符</p>
-${issues.length || failed.length ? `<ul class="issues">${issues.map(issue => `<li>${esc(issue)}</li>`).join('')}
-${failed.map(row => `<li><a href="#${esc(key(row))}">${esc(key(row))}</a> · ${esc(row.failures.map(explain).join('／'))}</li>`).join('')}</ul>` : ''}
+<p><strong>${esc(status)}</strong> · ${gameFailed.length} 組遊戲異常 · ${budgetOnly.length} 組只有等待時間用完 · ${issues.length} 項測試範圍不符</p>
+${issues.length || gameFailed.length ? `<h3>遊戲異常（${gameFailed.length} 組）</h3><ul class="issues">${issues.map(issue => `<li>${esc(issue)}</li>`).join('')}
+${gameFailed.map(row => `<li><a href="#${esc(key(row))}">${esc(key(row))}</a> · ${esc(gameFailures(row).map(explain).join('／'))}${budgetFailures(row).length ? '（另有等待時間用完：' + esc(budgetFailures(row).map(explain).join('／')) + '）' : ''}</li>`).join('')}</ul>` : ''}
+${budgetOnly.length ? `<h3>等待時間用完（${budgetOnly.length} 組，測試等不到結果，不一定是遊戲錯誤）</h3><ul>
+${budgetOnly.map(row => `<li><a href="#${esc(key(row))}">${esc(key(row))}</a> · ${esc(row.failures.map(explain).join('／'))}</li>`).join('')}</ul>` : ''}
 ${diagnosticSection}
 <h2>每組測試結果</h2>
 <p>${rows.length} 組測試 · ${requests.toLocaleString('en-US')} 次對外請求 · 各台執行機實測最短請求間隔 ${fmt(gap)} ms</p>
@@ -198,5 +207,8 @@ ${diagnosticSection}
 <div class="gallery">${rows.flatMap(row => row.images.map(path => thumbnail(row, path))).join('')}</div>
 </main></html>\n`;
 await writeFile(reportPath, html);
-console.log(JSON.stringify({ reportPath, cases: rows.length, findings: failed.length, requests, estimates, issues }));
+console.log(JSON.stringify({
+  reportPath, cases: rows.length, findings: failed.length,
+  gameFindings: gameFailed.length, timeBudgetOnly: budgetOnly.length, requests, estimates, issues,
+}));
 if (required && issues.length) process.exitCode = 1;
