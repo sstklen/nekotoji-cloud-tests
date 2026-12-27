@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
@@ -179,6 +180,17 @@ export async function guest(browser, scenario, row, { simulate = true } = {}) {
   }
 }
 
+// The gate button also becomes clickable when the 3D scene failed to load (it
+// then says "try again"), so a clickable button alone does not mean success.
+export async function requireScene(page, timeout = 10000) {
+  try {
+    await page.waitForFunction(() => !!window.__nk?.W3, null, { timeout });
+  } catch {
+    const label = await page.locator('#enter').textContent({ timeout: 1000 }).catch(() => '');
+    throw Error('3D scene did not load; gate button says: ' + label.trim());
+  }
+}
+
 export async function ready(page, row, onDocument) {
   const start = performance.now();
   row.ver = null;
@@ -198,7 +210,9 @@ export async function ready(page, row, onDocument) {
     await enter.click({ trial: true, timeout: row.target === 'prod' && process.env.GITHUB_ACTIONS ? 180000 : 120000 });
     const box = await enter.boundingBox();
     if (!box) throw Error('Enter control disappeared after becoming actionable');
-    row.readySeconds = Number(((performance.now() - start) / 1000).toFixed(3));
+    const readySeconds = Number(((performance.now() - start) / 1000).toFixed(3));
+    await requireScene(page);
+    row.readySeconds = readySeconds;
     return () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   } finally {
     await document;
@@ -255,6 +269,16 @@ export function samplePixels(image, points) {
     points: samples.length,
     white: ratio(rgb => rgb.every(n => n >= 245)),
     black: ratio(rgb => rgb.every(n => n <= 10)),
+    // 0 means every sampled point has the same colour: nothing is drawn there.
+    spread: samples.length ? Math.max(...[0, 1, 2].map(c => {
+      const values = samples.map(rgb => rgb[c]);
+      return Math.max(...values) - Math.min(...values);
+    })) : null,
     rgb: samples.length ? [0, 1, 2].map(c => Math.round(samples.reduce((n, rgb) => n + rgb[c], 0) / samples.length)) : null,
   };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  console.error('guest.mjs only holds shared helpers and tests nothing. Run: node matrix.mjs');
+  process.exitCode = 1;
 }
