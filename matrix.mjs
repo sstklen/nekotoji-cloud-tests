@@ -58,8 +58,16 @@ async function inspect(page, row, phase) {
   }, null, { timeout: 20000 });
   const view = await sample.jsonValue();
   await sample.dispose();
-  const image = await screenshot(page, row, '-' + phase);
-  const ground = samplePixels(image, view.groundPoints);
+  let ground = samplePixels(await screenshot(page, row, '-' + phase), view.groundPoints);
+  // An undrawn scene is one flat colour (dark blue, not black). It can be a
+  // slow transition, so record it and fail only when it lasts.
+  const flat = sample => sample.points >= 5 && sample.spread <= 6;
+  if (flat(ground)) {
+    (row.flatFirstFrames ??= []).push({ phase, ground });
+    await page.waitForTimeout(3000);
+    ground = samplePixels(await screenshot(page, row, '-' + phase + '-flat-recheck'), view.groundPoints);
+    if (flat(ground)) row.failures.push(phase + ': 3D scene stayed one flat colour');
+  }
   row.views ??= [];
   row.views.push({ phase, place: view.place, actor: view.actor, ground });
   if (!view.actor.inside) row.failures.push(phase + ': projected avatar outside viewport');
@@ -220,6 +228,10 @@ async function visitThree(page, row, legacyIds) {
   for (let leg = 1; leg <= 3; leg++) {
     try {
       await go.click({ timeout: 30000 });
+      // Newer versions open a "go out" panel first; the map is one tap further.
+      const panelMap = page.locator('#p-go [data-go-map]');
+      await map.or(panelMap).filter({ visible: true }).first().waitFor();
+      if (!await map.isVisible()) await panelMap.click();
       await map.waitFor({ state: 'visible' });
       const villageTab = map.locator('#zoneMapVillage[aria-selected="false"]');
       if (await villageTab.isVisible()) await villageTab.click();
